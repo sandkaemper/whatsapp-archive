@@ -1,0 +1,216 @@
+import CSQLite
+import Foundation
+
+enum ArchiveReaderError: LocalizedError {
+    case open(String)
+    case query(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .open(let message): "Archiv konnte nicht geöffnet werden: \(message)"
+        case .query(let message): "Archivabfrage fehlgeschlagen: \(message)"
+        }
+    }
+}
+
+final class ArchiveReader {
+    private let databaseURL: URL
+    private let queue = DispatchQueue(label: "WhatsAppArchive.read-only-database")
+
+    init(databaseURL: URL) {
+        self.databaseURL = databaseURL
+    }
+
+    func loadChats(completion: @escaping (Result<[ChatSummary], Error>) -> Void) {
+        queue.async { [databaseURL] in
+            let result = Self.withDatabase(databaseURL) { database in
+                let sql = """
+                SELECT c.id, c.title, c.jid, c.session_type, COUNT(m.id), MAX(m.sent_at)
+                FROM chats AS c
+                LEFT JOIN messages AS m ON m.chat_id = c.id
+                GROUP BY c.id
+                ORDER BY MAX(m.sent_at) DESC, c.title COLLATE NOCASE
+                """
+                let statement = try Self.prepare(database, sql)
+                defer { sqlite3_finalize(statement) }
+                var chats: [ChatSummary] = []
+                while sqlite3_step(statement) == SQLITE_ROW {
+                    chats.append(ChatSummary(
+                        id: Self.string(statement, 0) ?? "",
+                        title: Self.string(statement, 1) ?? "Unbenannter Chat",
+                        jid: Self.string(statement, 2) ?? "",
+                        sessionType: Self.optionalInt(statement, 3),
+                        messageCount: Int(sqlite3_column_int64(statement, 4)),
+                        latestMessageAt: Self.optionalDate(statement, 5)
+                    ))
+                }
+                return chats
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    func loadMessages(
+        chatID: String,
+        before cursor: MessageCursor? = nil,
+        aroundMessageID: String? = nil,
+        completion: @escaping (Result<[ArchivedMessage], Error>) -> Void
+    ) {
+        queue.async { [databaseURL] in
+            let result = Self.withDatabase(databaseURL) { database in
+                if let aroundMessageID,
+                   let anchorDate = try Self.messageDate(database, id: aroundMessageID, chatID: chatID) {
+                    let older = try Self.readMessages(
+                        database,
+                        sql: Self.messageSelect + " WHERE m.chat_id=? AND (m.sent_at < ? OR (m.sent_at = ? AND m.id <= ?)) ORDER BY m.sent_at DESC, m.id DESC LIMIT 100",
+                        bindings: [.text(chatID), .double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
+                    ).reversed()
+                    let newer = try Self.readMessages(
+                        database,
+                        sql: Self.messageSelect + " WHERE m.chat_id=? AND (m.sent_at > ? OR (m.sent_at = ? AND m.id > ?)) ORDER BY m.sent_at ASC, m.id ASC LIMIT 100",
+                        bindings: [.text(chatID), .double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
+                    )
+                    return Array(older) + newer
+                }
+
+                var sql = Self.messageSelect + " WHERE m.chat_id=?"
+                var bindings: [Binding] = [.text(chatID)]
+                if let cursor {
+                    sql += " AND (m.sent_at < ? OR (m.sent_at = ? AND m.id < ?))"
+                    bindings += [.double(cursor.date.timeIntervalSince1970), .double(cursor.date.timeIntervalSince1970), .text(cursor.id)]
+                }
+                sql += " ORDER BY m.sent_at DESC, m.id DESC LIMIT 100"
+                return try Self.readMessages(database, sql: sql, bindings: bindings).reversed()
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    func searchMessages(_ query: String, completion: @escaping (Result<[MessageSearchResult], Error>) -> Void) {
+        queue.async { [databaseURL] in
+            let result = Self.withDatabase(databaseURL) { database in
+                let sql = """
+                SELECT m.id, c.id, c.title, m.sent_at, m.text
+                FROM messages AS m
+                JOIN chats AS c ON c.id = m.chat_id
+                WHERE instr(lower(COALESCE(m.text, '')), lower(?)) > 0
+                   OR instr(lower(c.title), lower(?)) > 0
+                ORDER BY m.sent_at DESC, m.id DESC
+                LIMIT 100
+                """
+                let statement = try Self.prepare(database, sql)
+                defer { sqlite3_finalize(statement) }
+                Self.bind(.text(query), to: statement, at: 1)
+                Self.bind(.text(query), to: statement, at: 2)
+                var results: [MessageSearchResult] = []
+                while sqlite3_step(statement) == SQLITE_ROW {
+                    results.append(MessageSearchResult(
+                        id: Self.string(statement, 0) ?? "",
+                        chatID: Self.string(statement, 1) ?? "",
+                        chatTitle: Self.string(statement, 2) ?? "Unbenannter Chat",
+                        sentAt: Self.optionalDate(statement, 3),
+                        snippet: Self.string(statement, 4) ?? "Nachricht ohne Text"
+                    ))
+                }
+                return results
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    func loadOlderMessages(chatID: String, before cursor: MessageCursor, completion: @escaping (Result<[ArchivedMessage], Error>) -> Void) {
+        loadMessages(chatID: chatID, before: cursor, completion: completion)
+    }
+
+    private static let messageSelect = """
+    SELECT m.id, m.chat_id, m.sender_jid, m.sent_at, m.message_type, m.is_from_me, m.text,
+           (SELECT COUNT(*) FROM media_references AS mr WHERE mr.message_id=m.id)
+    FROM messages AS m
+    """
+
+    private enum Binding {
+        case text(String)
+        case double(Double)
+    }
+
+    private static func withDatabase<T>(_ url: URL, body: (OpaquePointer) throws -> T) -> Result<T, Error> {
+        var database: OpaquePointer?
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
+        guard sqlite3_open_v2(url.path, &database, flags, nil) == SQLITE_OK, let database else {
+            let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? "Datei fehlt"
+            if let database { sqlite3_close(database) }
+            return .failure(ArchiveReaderError.open(message))
+        }
+        defer { sqlite3_close(database) }
+        do {
+            sqlite3_busy_timeout(database, 2_000)
+            return .success(try body(database))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private static func prepare(_ database: OpaquePointer, _ sql: String) throws -> OpaquePointer {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw ArchiveReaderError.query(String(cString: sqlite3_errmsg(database)))
+        }
+        return statement
+    }
+
+    private static func bind(_ binding: Binding, to statement: OpaquePointer, at index: Int32) {
+        switch binding {
+        case .text(let value):
+            sqlite3_bind_text(statement, index, value, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        case .double(let value):
+            sqlite3_bind_double(statement, index, value)
+        }
+    }
+
+    private static func readMessages(_ database: OpaquePointer, sql: String, bindings: [Binding]) throws -> [ArchivedMessage] {
+        let statement = try prepare(database, sql)
+        defer { sqlite3_finalize(statement) }
+        for (offset, binding) in bindings.enumerated() {
+            bind(binding, to: statement, at: Int32(offset + 1))
+        }
+        var messages: [ArchivedMessage] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            messages.append(ArchivedMessage(
+                id: string(statement, 0) ?? "",
+                chatID: string(statement, 1) ?? "",
+                senderJID: string(statement, 2),
+                sentAt: optionalDate(statement, 3),
+                messageType: optionalInt(statement, 4),
+                isFromMe: sqlite3_column_int(statement, 5) != 0,
+                text: string(statement, 6),
+                mediaCount: Int(sqlite3_column_int64(statement, 7))
+            ))
+        }
+        return messages
+    }
+
+    private static func messageDate(_ database: OpaquePointer, id: String, chatID: String) throws -> Date? {
+        let statement = try prepare(database, "SELECT sent_at FROM messages WHERE id=? AND chat_id=? LIMIT 1")
+        defer { sqlite3_finalize(statement) }
+        bind(.text(id), to: statement, at: 1)
+        bind(.text(chatID), to: statement, at: 2)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return optionalDate(statement, 0)
+    }
+
+    private static func string(_ statement: OpaquePointer, _ index: Int32) -> String? {
+        guard sqlite3_column_type(statement, index) != SQLITE_NULL,
+              let bytes = sqlite3_column_text(statement, index) else { return nil }
+        let length = Int(sqlite3_column_bytes(statement, index))
+        return String(decoding: UnsafeBufferPointer(start: bytes, count: length), as: UTF8.self)
+    }
+
+    private static func optionalInt(_ statement: OpaquePointer, _ index: Int32) -> Int? {
+        sqlite3_column_type(statement, index) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(statement, index))
+    }
+
+    private static func optionalDate(_ statement: OpaquePointer, _ index: Int32) -> Date? {
+        guard sqlite3_column_type(statement, index) != SQLITE_NULL else { return nil }
+        return Date(timeIntervalSince1970: sqlite3_column_double(statement, index))
+    }
+}

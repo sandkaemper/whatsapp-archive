@@ -1,0 +1,13 @@
+.build/
+.venv/
+__pycache__/
+*.py[cod]
+*.sqlite*
+*.db
+*.backup
+*.mobilebackup
+.env
+.env.*
+*.key
+*.pem
+*.p12

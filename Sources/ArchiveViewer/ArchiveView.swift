@@ -1,0 +1,254 @@
+import SwiftUI
+
+struct ArchiveView: View {
+    @StateObject private var model = ArchiveViewModel()
+
+    var body: some View {
+        NavigationSplitView {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
+        } detail: {
+            detail
+        }
+        .task { model.loadChats() }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("WhatsApp-Archiv")
+                    .font(.headline)
+            }
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Chats und Nachrichten suchen", text: Binding(
+                    get: { model.searchText },
+                    set: { model.setSearchText($0) }
+                ))
+                .textFieldStyle(.plain)
+                .accessibilityLabel("Chats und Nachrichten suchen")
+                if !model.searchText.isEmpty {
+                    Button {
+                        model.setSearchText("")
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(10)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 9))
+            .padding(12)
+
+            if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
+                searchResults
+            } else {
+                chatList
+            }
+        }
+        .background(.regularMaterial)
+    }
+
+    private var chatList: some View {
+        List(selection: Binding(
+            get: { model.selectedChat?.id },
+            set: { id in
+                if let id, let chat = model.chats.first(where: { $0.id == id }) { model.select(chat) }
+            }
+        )) {
+            ForEach(model.chats) { chat in
+                ChatRow(chat: chat)
+                    .tag(chat.id)
+                    .contentShape(Rectangle())
+            }
+        }
+        .listStyle(.sidebar)
+        .overlay {
+            if model.isLoadingChats {
+                ProgressView("Chats werden geladen …")
+            } else if model.chats.isEmpty && model.errorMessage != nil {
+                ContentUnavailableView("Archiv nicht verfügbar", systemImage: "externaldrive.badge.exclamationmark", description: Text(model.errorMessage ?? ""))
+                    .padding()
+            } else if model.chats.isEmpty {
+                ContentUnavailableView("Keine Chats gefunden", systemImage: "bubble.left", description: Text("Das Archiv enthält noch keine Chats."))
+                    .padding()
+            }
+        }
+    }
+
+    private var searchResults: some View {
+        List(model.searchResults) { result in
+            Button {
+                guard let chat = model.chats.first(where: { $0.id == result.chatID }) else { return }
+                model.select(chat, around: result.id)
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(result.chatTitle).font(.headline).lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let sentAt = result.sentAt { Text(sentAt, style: .date).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    Text(result.snippet.isEmpty ? "Nachricht ohne Text" : result.snippet)
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }
+                .padding(.vertical, 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .overlay {
+            if model.searchResults.isEmpty {
+                ContentUnavailableView("Keine Treffer", systemImage: "text.magnifyingglass", description: Text("Mindestens zwei Zeichen eingeben."))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        if let chat = model.selectedChat {
+            ConversationView(chat: chat, model: model)
+        } else if let error = model.errorMessage {
+            ContentUnavailableView("Archiv nicht verfügbar", systemImage: "externaldrive.badge.exclamationmark", description: Text(error))
+                .padding(30)
+        } else {
+            ContentUnavailableView("Chat auswählen", systemImage: "bubble.left.and.bubble.right", description: Text("Wähle links einen Chat oder suche nach einer Nachricht."))
+        }
+    }
+}
+
+private struct ChatRow: View {
+    let chat: ChatSummary
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(Color.green.opacity(0.15)).frame(width: 42, height: 42)
+                Image(systemName: chat.sessionType == 1 ? "person.2.fill" : "person.fill")
+                    .foregroundStyle(Color.green)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(chat.title).font(.body.weight(.medium)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let date = chat.latestMessageAt {
+                        Text(date, style: .date).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                Text("\(chat.messageCount.formatted()) Nachrichten")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+private struct ConversationView: View {
+    let chat: ChatSummary
+    @ObservedObject var model: ArchiveViewModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "person.crop.circle.fill")
+                    .font(.system(size: 34)).foregroundStyle(.green)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(chat.title).font(.title3.weight(.semibold))
+                    Text("\(chat.messageCount.formatted()) Nachrichten")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text("Nur lokale Archivansicht")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20).padding(.vertical, 14)
+            Divider()
+
+            if model.isLoading && model.messages.isEmpty {
+                ProgressView("Nachrichten werden geladen …").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 9) {
+                            Button("Ältere Nachrichten laden") { model.loadOlderMessages() }
+                                .buttonStyle(.bordered).padding(.vertical, 8)
+                            ForEach(model.messages) { message in
+                                MessageBubble(message: message, chatTitle: chat.title,
+                                              highlighted: message.id == model.highlightedMessageID)
+                                    .id(message.id)
+                            }
+                        }
+                        .padding(.horizontal, 24).padding(.vertical, 18)
+                    }
+                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.75))
+                    .onChange(of: model.messages.count) { _, _ in
+                        if let highlighted = model.highlightedMessageID,
+                           model.messages.contains(where: { $0.id == highlighted }) {
+                            proxy.scrollTo(highlighted, anchor: .center)
+                        } else if let last = model.messages.last {
+                            proxy.scrollTo(last.id, anchor: .bottom)
+                        }
+                    }
+                    .onAppear {
+                        if let highlighted = model.highlightedMessageID {
+                            proxy.scrollTo(highlighted, anchor: .center)
+                        } else if let last = model.messages.last {
+                            proxy.scrollTo(last.id, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+        }
+        .background(Color(nsColor: .underPageBackgroundColor))
+        .onChange(of: chat.id) { _, _ in
+            if model.selectedChat?.id != chat.id { model.select(chat) }
+        }
+    }
+}
+
+private struct MessageBubble: View {
+    let message: ArchivedMessage
+    let chatTitle: String
+    let highlighted: Bool
+
+    private var alignment: HorizontalAlignment { message.isFromMe ? .trailing : .leading }
+    private var bubbleColor: Color { message.isFromMe ? Color.green.opacity(0.17) : Color(nsColor: .controlBackgroundColor) }
+
+    var body: some View {
+        HStack {
+            if message.isFromMe { Spacer(minLength: 90) }
+            VStack(alignment: alignment, spacing: 5) {
+                if !message.isFromMe, let sender = message.senderJID, sender != chatTitle {
+                    Text(sender).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Text(message.text?.isEmpty == false ? message.text! : fallbackText)
+                    .font(.body).textSelection(.enabled).frame(maxWidth: 620, alignment: .leading)
+                HStack(spacing: 6) {
+                    if message.mediaCount > 0 {
+                        Label("\(message.mediaCount) Anhang", systemImage: "paperclip")
+                    }
+                    if let date = message.sentAt {
+                        Text(date.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+                .font(.caption2).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(bubbleColor, in: RoundedRectangle(cornerRadius: 13))
+            .overlay {
+                if highlighted {
+                    RoundedRectangle(cornerRadius: 13).stroke(Color.accentColor, lineWidth: 2)
+                }
+            }
+            if !message.isFromMe { Spacer(minLength: 90) }
+        }
+    }
+
+    private var fallbackText: String {
+        if message.mediaCount > 0 { return "Medienanhang (Datei noch nicht in die App kopiert)" }
+        if let type = message.messageType { return "Nachricht oder Ereignis (Typ \(type))" }
+        return "Nachricht ohne Text"
+    }
+}
