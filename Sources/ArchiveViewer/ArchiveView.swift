@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct ArchiveView: View {
     @StateObject private var model = ArchiveViewModel()
@@ -16,6 +17,39 @@ struct ArchiveView: View {
                 Text("WhatsApp-Archiv \(WhatsAppArchiveApp.version)")
                     .font(.headline)
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: chooseBackupFolder) {
+                    if model.isImportingBackup {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Backup einlesen", systemImage: "iphone.and.arrow.down")
+                    }
+                }
+                .disabled(model.isImportingBackup)
+                .help("Ein neues verschlüsseltes iOS-Backup ins lokale Archiv übernehmen")
+            }
+        }
+        .alert("Backup einlesen", isPresented: $model.showBackupImportResult) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(model.backupImportResult)
+        }
+    }
+
+    private func chooseBackupFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "iOS-Backup auswählen"
+        panel.prompt = "Backup auswählen"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        let backupsURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/MobileSync/Backup", isDirectory: true)
+        if FileManager.default.fileExists(atPath: backupsURL.path) {
+            panel.directoryURL = backupsURL
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            model.importBackup(at: url)
         }
     }
 
@@ -41,6 +75,16 @@ struct ArchiveView: View {
             .padding(10)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 9))
             .padding(12)
+
+            if model.isImportingBackup {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(model.backupImportStatus).font(.caption).lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+            }
 
             if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
                 searchResults

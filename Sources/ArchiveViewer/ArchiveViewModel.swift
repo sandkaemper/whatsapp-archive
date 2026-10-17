@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 @MainActor
 final class ArchiveViewModel: ObservableObject {
@@ -11,14 +12,19 @@ final class ArchiveViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var errorMessage: String?
     @Published var highlightedMessageID: String?
+    @Published var isImportingBackup = false
+    @Published var backupImportStatus = ""
+    @Published var backupImportResult = ""
+    @Published var showBackupImportResult = false
 
     private let reader: ArchiveReader
+    private let archiveURL: URL
     private var searchTask: Task<Void, Never>?
     private var activeChatLoad = UUID()
     private var didStartChatLoad = false
 
     init() {
-        let archiveURL = FileManager.default.homeDirectoryForCurrentUser
+        archiveURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Documents/WhatsAppArchive/Archive/whatsapp-archive.sqlite")
         reader = ArchiveReader(databaseURL: archiveURL)
     }
@@ -41,6 +47,87 @@ final class ArchiveViewModel: ObservableObject {
                 self.errorMessage = chats.isEmpty ? "Das Archiv enthält noch keine Chats oder ist nicht erreichbar." : nil
             case .failure(let error):
                 self.errorMessage = "\(error.localizedDescription)\n\(self.archivePath)\nImportiere zuerst ChatStorage.sqlite mit dem Importskript."
+            }
+        }
+    }
+
+    func importBackup(at backupURL: URL) {
+        guard !isImportingBackup else { return }
+        isImportingBackup = true
+        backupImportStatus = "Backup wird entschlüsselt und Kontakte werden extrahiert …"
+        backupImportResult = ""
+
+        Task {
+            do {
+                let projectRoot = Bundle.main.bundleURL
+                    .deletingLastPathComponent()
+                    .deletingLastPathComponent()
+                let pythonURL = projectRoot.appendingPathComponent(".venv/bin/python")
+                let extractorURL = projectRoot.appendingPathComponent("extract_chat_database.py")
+                let importerURL = projectRoot.appendingPathComponent("import_chat_archive.py")
+                guard FileManager.default.isExecutableFile(atPath: pythonURL.path),
+                      FileManager.default.fileExists(atPath: extractorURL.path),
+                      FileManager.default.fileExists(atPath: importerURL.path) else {
+                    throw BackupImportError("Python-Umgebung oder Importskripte fehlen im Projektordner.")
+                }
+
+                _ = try await Self.runPython(pythonURL, scriptURL: extractorURL, arguments: [backupURL.path])
+                backupImportStatus = "Chats und Kontaktnamen werden ins Archiv übernommen …"
+                _ = try await Self.runPython(pythonURL, scriptURL: importerURL, arguments: [])
+                let refreshedChats = try await refreshChats()
+                chats = refreshedChats
+                if let selectedChat, let refreshed = refreshedChats.first(where: { $0.id == selectedChat.id }) {
+                    select(refreshed)
+                } else if selectedChat != nil {
+                    selectedChat = nil
+                    messages = []
+                }
+                errorMessage = nil
+                backupImportResult = "Backup erfolgreich eingelesen. Chats, Nachrichten und verfügbare Kontaktnamen sind aktualisiert."
+            } catch {
+                backupImportResult = "Backup konnte nicht eingelesen werden.\n\n\(error.localizedDescription)"
+            }
+            isImportingBackup = false
+            backupImportStatus = ""
+            showBackupImportResult = true
+        }
+    }
+
+    private func refreshChats() async throws -> [ChatSummary] {
+        try await withCheckedThrowingContinuation { continuation in
+            reader.loadChats { result in
+                continuation.resume(with: result)
+            }
+        }
+    }
+
+    private static func runPython(
+        _ pythonURL: URL,
+        scriptURL: URL,
+        arguments: [String]
+    ) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                let output = Pipe()
+                process.executableURL = pythonURL
+                process.arguments = [scriptURL.path] + arguments
+                process.standardOutput = output
+                process.standardError = output
+                do {
+                    try process.run()
+                    try? output.fileHandleForWriting.close()
+                    let data = output.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard process.terminationStatus == 0 else {
+                        continuation.resume(throwing: BackupImportError(text.isEmpty ? "Importskript fehlgeschlagen." : text))
+                        return
+                    }
+                    continuation.resume(returning: text)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
             }
         }
     }
@@ -100,4 +187,12 @@ final class ArchiveViewModel: ObservableObject {
             }
         }
     }
+}
+
+private struct BackupImportError: LocalizedError {
+    let message: String
+
+    init(_ message: String) { self.message = message }
+
+    var errorDescription: String? { message }
 }

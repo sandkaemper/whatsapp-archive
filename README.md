@@ -11,6 +11,8 @@ open .build/WhatsAppArchive.app
 
 Die App benötigt macOS 14 oder neuer. Anhänge erscheinen zunächst als Verweise, da die Mediendateien noch nicht kopiert werden.
 
+Über **Backup einlesen** in der Werkzeugleiste kann ein neues Finder-Backup ausgewählt werden. Die App entschlüsselt daraus die WhatsApp-Chatdatenbank und Kontakte, importiert sie inkrementell ins lokale Archiv und aktualisiert danach die Chatliste. Beim ersten Lauf wird das Backup-Passwort verdeckt abgefragt und im macOS-Schlüsselbund gespeichert. Dafür müssen die Projektdateien einschließlich `.venv` auf dem Mac vorhanden sein; ein verschlüsseltes Backup wird benötigt.
+
 ### Version beim Push erhöhen
 
 Für einen Push mit automatischer Patch-Versionserhöhung den Wrapper verwenden:
