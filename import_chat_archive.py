@@ -128,6 +128,21 @@ def main() -> int:
         archive_db.execute("PRAGMA synchronous = FULL")
         expected_chats = source_db.execute("SELECT count(*) FROM ZWACHATSESSION").fetchone()[0]
         expected_messages = source_db.execute("SELECT count(*) FROM ZWAMESSAGE").fetchone()[0]
+        chat_rows = source_db.execute(
+            "SELECT Z_PK, ZCONTACTJID, ZPARTNERNAME, ZSESSIONTYPE, ZGROUPINFO "
+            "FROM ZWACHATSESSION ORDER BY Z_PK"
+        ).fetchall()
+        chat_ids: dict[int, tuple[str, str, str, int | None]] = {}
+        seen_jids: set[str] = set()
+        for row_id, jid_value, title_value, session_type, _group_info_id in chat_rows:
+            jid = text_or_none(jid_value) or f"unknown-chat-{row_id}"
+            if jid in seen_jids:
+                raise RuntimeError("Doppelte Chat-Kennung im Quellexport; Import sicherheitshalber abgebrochen.")
+            seen_jids.add(jid)
+            chat_id = hashlib.sha256(jid.encode("utf-8")).hexdigest()
+            title = text_or_none(title_value) or jid
+            chat_ids[int(row_id)] = (chat_id, jid, title, session_type)
+
         prior_run = archive_db.execute(
             "SELECT 1 FROM import_runs WHERE source_fingerprint = ?", (fingerprint,)
         ).fetchone()
@@ -136,23 +151,15 @@ def main() -> int:
             archive_db.execute("SELECT count(*) FROM messages").fetchone()[0],
         )
         if prior_run and current_counts == (expected_chats, expected_messages):
-            print("Diese Quelldatenbank wurde bereits vollständig importiert; das Archiv bleibt unverändert.")
+            archive_db.execute("BEGIN IMMEDIATE")
+            archive_db.executemany(
+                "UPDATE chats SET title = ?, session_type = ?, last_imported_at = ? WHERE id = ?",
+                [(title, session_type, datetime.now(timezone.utc).isoformat(timespec="seconds"), chat_id)
+                 for chat_id, _jid, title, session_type in chat_ids.values()],
+            )
+            archive_db.commit()
+            print("Nachrichten waren bereits importiert; Chat-Titel wurden mit dem aktuellen Export abgeglichen.")
             return 0
-
-        chat_rows = source_db.execute(
-            "SELECT Z_PK, ZCONTACTJID, ZPARTNERNAME, ZSESSIONTYPE "
-            "FROM ZWACHATSESSION ORDER BY Z_PK"
-        ).fetchall()
-        chat_ids: dict[int, tuple[str, str, str, int | None]] = {}
-        seen_jids: set[str] = set()
-        for row_id, jid_value, title_value, session_type in chat_rows:
-            jid = text_or_none(jid_value) or f"unknown-chat-{row_id}"
-            if jid in seen_jids:
-                raise RuntimeError("Doppelte Chat-Kennung im Quellexport; Import sicherheitshalber abgebrochen.")
-            seen_jids.add(jid)
-            chat_id = hashlib.sha256(jid.encode("utf-8")).hexdigest()
-            title = text_or_none(title_value) or jid
-            chat_ids[int(row_id)] = (chat_id, jid, title, session_type)
 
         media_by_id = {
             int(row_id): (text_or_none(path), size, text_or_none(title))
