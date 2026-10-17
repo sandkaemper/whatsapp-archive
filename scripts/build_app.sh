@@ -6,12 +6,13 @@ APP_DIR="$PROJECT_DIR/.build/WhatsAppArchive.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 
 cd "$PROJECT_DIR"
+APP_VERSION=$(cat "$PROJECT_DIR/VERSION")
 swift build -c release --product whatsapp-archive
 rm -rf "$APP_DIR"
 mkdir -p "$CONTENTS_DIR/MacOS" "$CONTENTS_DIR/Resources"
 cp "$PROJECT_DIR/.build/release/whatsapp-archive" "$CONTENTS_DIR/MacOS/whatsapp-archive"
 iconutil -c icns "$PROJECT_DIR/Resources/AppIcon.iconset" -o "$CONTENTS_DIR/Resources/AppIcon.icns"
-cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
+cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -22,8 +23,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundleDisplayName</key><string>WhatsApp-Archiv</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>CFBundleShortVersionString</key><string>0.1</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>$APP_VERSION</string>
+    <key>CFBundleVersion</key><string>$APP_VERSION</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>

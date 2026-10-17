@@ -11,6 +11,16 @@ open .build/WhatsAppArchive.app
 
 Die App benötigt macOS 14 oder neuer. Anhänge erscheinen zunächst als Verweise, da die Mediendateien noch nicht kopiert werden.
 
+### Version beim Push erhöhen
+
+Für einen Push mit automatischer Patch-Versionserhöhung den Wrapper verwenden:
+
+```sh
+./scripts/push.sh
+```
+
+Das Skript erhöht die letzte Versionsstelle, baut die App, erstellt einen Versions-Commit und pusht den Branch. Bei einem fehlgeschlagenen Push kann es denselben Versions-Commit erneut übertragen, ohne die Version nochmals zu erhöhen.
+
 Ein kleiner, nur lesender Swift-Prototyp zur ersten Bestandsaufnahme eines lokalen iOS-Backups. Er liest Dateimetadaten (Pfade und Größen), öffnet keine Nachrichteninhalte und schreibt nichts in das Backup.
 
 ## Ausführen
