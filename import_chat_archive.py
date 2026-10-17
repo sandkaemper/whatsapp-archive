@@ -13,6 +13,7 @@ from pathlib import Path
 
 DEFAULT_IMPORTS = Path.home() / "Documents/WhatsAppArchive/Imports"
 DEFAULT_ARCHIVE = Path.home() / "Documents/WhatsAppArchive/Archive/whatsapp-archive.sqlite"
+DEFAULT_CONTACTS = DEFAULT_IMPORTS
 APPLE_EPOCH_OFFSET = 978_307_200
 BATCH_SIZE = 2_000
 
@@ -96,6 +97,51 @@ def content_fingerprint(values: tuple[object, ...]) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def contact_key(value: object) -> str | None:
+    value = text_or_none(value)
+    if not value:
+        return None
+    return value.strip().lower().split("@", 1)[0].split(":", 1)[0] or None
+
+
+def load_contact_names(database: sqlite3.Connection | None) -> dict[str, str]:
+    if database is None:
+        return {}
+    try:
+        rows = database.execute(
+            "SELECT ZWHATSAPPID,ZLID,ZUSERNAME,ZINTEROPJID,ZPHONENUMBER,"
+            "ZFULLNAME,ZGIVENNAME,ZBUSINESSNAME FROM ZWAADDRESSBOOKCONTACT"
+        )
+    except sqlite3.Error:
+        return {}
+    names_by_key: dict[str, set[str]] = {}
+    for row in rows:
+        name = next((value.strip() for value in row[5:] if isinstance(value, str) and value.strip()), None)
+        if not name:
+            continue
+        for identifier in row[:5]:
+            key = contact_key(identifier)
+            if key:
+                names_by_key.setdefault(key, set()).add(name)
+    return {key: next(iter(names)) for key, names in names_by_key.items() if len(names) == 1}
+
+
+def resolved_sender_name(
+    member_jid: object,
+    member_first_name: object,
+    member_name: object,
+    contact_names: dict[str, str],
+) -> str | None:
+    name = contact_names.get(contact_key(member_jid) or "")
+    if name:
+        return name
+    for value in (member_first_name, member_name):
+        candidate = text_or_none(value)
+        if candidate and candidate.strip():
+            return candidate.strip()
+    return None
+
+
 def main() -> int:
     if len(sys.argv) > 1:
         source = Path(sys.argv[1]).expanduser()
@@ -106,6 +152,11 @@ def main() -> int:
             return 2
         source = candidates[-1]
     archive_path = Path(sys.argv[2]).expanduser() if len(sys.argv) > 2 else DEFAULT_ARCHIVE
+    if len(sys.argv) > 3:
+        contacts_path = Path(sys.argv[3]).expanduser()
+    else:
+        contacts_candidates = sorted(DEFAULT_CONTACTS.glob("ContactsV2-*.sqlite"), key=lambda path: path.stat().st_mtime)
+        contacts_path = contacts_candidates[-1] if contacts_candidates else None
     source, archive_path = source.resolve(), archive_path.resolve()
     if not source.is_file():
         print(f"Quelldatenbank nicht gefunden: {source}", file=sys.stderr)
@@ -114,6 +165,11 @@ def main() -> int:
     fingerprint = digest_source(source)
     imported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     source_db = sqlite3.connect(source.as_uri() + "?mode=ro&immutable=1", uri=True)
+    contacts_db = (
+        sqlite3.connect(contacts_path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+        if contacts_path is not None and contacts_path.is_file() else None
+    )
+    contact_names = load_contact_names(contacts_db)
     archive_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.umask(0o077)
     archive_db = sqlite3.connect(archive_path)
@@ -163,14 +219,14 @@ def main() -> int:
                  for chat_id, _jid, title, session_type in chat_ids.values()],
             )
             sender_rows = source_db.execute(
-                "SELECT m.Z_PK, COALESCE(NULLIF(TRIM(m.ZPUSHNAME),''), "
-                "NULLIF(TRIM(g.ZFIRSTNAME),''), NULLIF(TRIM(g.ZCONTACTNAME),'')) "
+                "SELECT m.Z_PK,g.ZMEMBERJID,g.ZFIRSTNAME,g.ZCONTACTNAME "
                 "FROM ZWAMESSAGE AS m LEFT JOIN ZWAGROUPMEMBER AS g ON g.Z_PK=m.ZGROUPMEMBER"
             )
             archive_db.executemany(
                 "UPDATE messages SET sender_name=? WHERE source_row_id=? "
                 "AND COALESCE(sender_name,'') != COALESCE(?,'')",
-                ((name, row_id, name) for row_id, name in sender_rows),
+                ((name, row_id, name) for row_id, jid, first_name, member_name in sender_rows
+                 for name in [resolved_sender_name(jid, first_name, member_name, contact_names)]),
             )
             archive_db.commit()
             print("Nachrichten waren bereits importiert; Chat-Titel und Absendernamen wurden abgeglichen.")
@@ -194,7 +250,7 @@ def main() -> int:
         cursor = source_db.execute(
             "SELECT m.Z_PK, m.ZSTANZAID, m.ZCHATSESSION, m.ZFROMJID, "
             "m.ZMESSAGEDATE, m.ZSENTDATE, m.ZMESSAGETYPE, m.ZISFROMME, "
-            "m.ZTEXT, m.ZMEDIAITEM, m.ZPUSHNAME, g.ZFIRSTNAME, g.ZCONTACTNAME "
+            "m.ZTEXT, m.ZMEDIAITEM, g.ZMEMBERJID, g.ZFIRSTNAME, g.ZCONTACTNAME "
             "FROM ZWAMESSAGE AS m LEFT JOIN ZWAGROUPMEMBER AS g ON g.Z_PK=m.ZGROUPMEMBER "
             "ORDER BY m.Z_PK"
         )
@@ -210,7 +266,7 @@ def main() -> int:
         chats_done = len(chat_ids)
         for row in cursor:
             (row_id, stanza_value, source_chat_id, sender_value, date_value, sent_value,
-             type_value, from_me, body_value, media_id, push_name, member_first_name, member_name) = row
+             type_value, from_me, body_value, media_id, member_jid, member_first_name, member_name) = row
             chat = chat_ids.get(int(source_chat_id)) if source_chat_id is not None else None
             if chat is None:
                 # Do not silently discard a row whose chat relationship is broken.
@@ -225,11 +281,7 @@ def main() -> int:
             is_duplicate_stanza = stanza_id is not None and (int(source_chat_id), stanza_id) in duplicate_stanzas
             msg_id = message_key(chat_id, stanza_id, int(row_id), duplicate_stanza=is_duplicate_stanza)
             sender = text_or_none(sender_value)
-            sender_name = next(
-                (name for value in (push_name, member_first_name, member_name)
-                 if (name := text_or_none(value)) and name.strip()),
-                None,
-            )
+            sender_name = resolved_sender_name(member_jid, member_first_name, member_name, contact_names)
             content_hash = content_fingerprint(
                 (chat_id, stanza_id, sender, source_date, type_value, from_me, text_value, media_id)
             )
@@ -281,6 +333,8 @@ def main() -> int:
         return 1
     finally:
         source_db.close()
+        if contacts_db is not None:
+            contacts_db.close()
         archive_db.close()
 
 

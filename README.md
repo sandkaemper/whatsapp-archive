@@ -49,7 +49,7 @@ Die Version `iphone-backup-decrypt==0.11.2` ist festgesetzt. Versionen unter 0.1
 .venv/bin/python extract_chat_database.py "/Pfad/zum/iOS-Backup"
 ```
 
-Das Skript verlangt genau einen `ChatStorage.sqlite`-Eintrag in der WhatsApp-Shared-Domain und schreibt ausschließlich diese Datenbank nach `~/Documents/WhatsAppArchive/Imports/`. Die Datei wird mit restriktiven Dateirechten angelegt; bestehende Dateien werden nicht überschrieben. Eine SQLite-Integritätsprüfung gibt nur Status und Tabellenanzahl aus, keine Nachrichtentexte. Medien bleiben im Backup.
+Das Skript verlangt genau einen `ChatStorage.sqlite`-Eintrag in der WhatsApp-Shared-Domain und schreibt die Datenbank nach `~/Documents/WhatsAppArchive/Imports/`. Zusätzlich extrahiert es `ContactsV2.sqlite`, damit Gruppenmitglieder, soweit sie im Backup zuordenbar sind, mit lesbaren Namen angezeigt werden. Beide Dateien werden mit restriktiven Dateirechten angelegt; bestehende Dateien werden nicht überschrieben. Eine SQLite-Integritätsprüfung gibt nur Status und Tabellenanzahl aus, keine Nachrichtentexte. Medien bleiben im Backup.
 
 ### Chatdaten lokal in ein Archiv importieren
 

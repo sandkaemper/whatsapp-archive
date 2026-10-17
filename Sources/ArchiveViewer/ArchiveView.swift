@@ -223,7 +223,7 @@ private struct MessageBubble: View {
             if message.isFromMe { Spacer(minLength: 90) }
             VStack(alignment: alignment, spacing: 5) {
                 if !message.isFromMe {
-                    let sender = isGroupChat ? (message.senderName ?? message.senderJID) : message.senderJID
+                    let sender = isGroupChat ? message.senderName : message.senderJID
                     if let sender, sender != chatTitle {
                         Text(sender).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                     }

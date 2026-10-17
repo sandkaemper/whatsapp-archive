@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract only WhatsApp's ChatStorage.sqlite from an encrypted local backup."""
+"""Extract WhatsApp's chat and contact databases from an encrypted local backup."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from iphone_backup_decrypt.exceptions import IncorrectPassphraseError
 DEFAULT_BACKUP_ROOT = Path.home() / "Library/Application Support/MobileSync/Backup"
 WHATSAPP_DOMAIN = "AppDomainGroup-group.net.whatsapp.WhatsApp.shared"
 CHAT_DB = "ChatStorage.sqlite"
+CONTACT_DB = "ContactsV2.sqlite"
 DEFAULT_OUTPUT = Path.home() / "Documents/WhatsAppArchive/Imports"
 
 
@@ -114,6 +115,36 @@ def main() -> int:
         print(f"Datei: {destination}")
         print(f"Größe: {actual_size:,} Bytes" + (f" (Manifest: {expected_size:,} Bytes)" if expected_size else ""))
         print(f"SQLite-Prüfung: {integrity}; Tabellen: {table_count}")
+        with backup.manifest_db_cursor() as cursor:
+            cursor.execute(
+                "SELECT domain, relativePath FROM Files WHERE domain = ? "
+                "AND relativePath = ? AND flags = 1",
+                (WHATSAPP_DOMAIN, CONTACT_DB),
+            )
+            contact_rows = cursor.fetchall()
+        if len(contact_rows) == 1:
+            contact_domain, contact_relative_path = contact_rows[0]
+            contacts_destination = output_dir / f"ContactsV2-{timestamp}.sqlite"
+            suffix = 1
+            while contacts_destination.exists():
+                contacts_destination = output_dir / f"ContactsV2-{timestamp}-{suffix}.sqlite"
+                suffix += 1
+            backup.extract_file(
+                relative_path=contact_relative_path,
+                domain_like=contact_domain,
+                output_filename=str(contacts_destination),
+            )
+            os.chmod(contacts_destination, 0o600)
+            contacts_db = sqlite3.connect(str(contacts_destination))
+            try:
+                contacts_integrity = contacts_db.execute("PRAGMA quick_check").fetchone()[0]
+            finally:
+                contacts_db.close()
+            if contacts_integrity != "ok":
+                raise RuntimeError("Die extrahierte ContactsV2.sqlite besteht die Integritätsprüfung nicht.")
+            print(f"WhatsApp-Kontaktdatenbank ebenfalls geschützt extrahiert: {contacts_destination}")
+        else:
+            print("Keine eindeutige ContactsV2.sqlite im WhatsApp-Backup gefunden.")
         print("Es wurden keine Nachrichteninhalte ausgegeben und keine Medien extrahiert.")
         return 0
     except IncorrectPassphraseError:
