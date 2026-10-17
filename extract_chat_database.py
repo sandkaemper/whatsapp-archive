@@ -208,20 +208,28 @@ def main() -> int:
             while contacts_destination.exists():
                 contacts_destination = output_dir / f"ContactsV2-{timestamp}-{suffix}.sqlite"
                 suffix += 1
-            backup.extract_file(
-                relative_path=contact_relative_path,
-                domain_like=contact_domain,
-                output_filename=str(contacts_destination),
-            )
-            os.chmod(contacts_destination, 0o600)
-            contacts_db = sqlite3.connect(str(contacts_destination))
             try:
-                contacts_integrity = contacts_db.execute("PRAGMA quick_check").fetchone()[0]
-            finally:
-                contacts_db.close()
-            if contacts_integrity != "ok":
-                raise RuntimeError("Die extrahierte ContactsV2.sqlite besteht die Integritätsprüfung nicht.")
-            print(f"WhatsApp-Kontaktdatenbank ebenfalls geschützt extrahiert: {contacts_destination}")
+                backup.extract_file(
+                    relative_path=contact_relative_path,
+                    domain_like=contact_domain,
+                    output_filename=str(contacts_destination),
+                )
+                os.chmod(contacts_destination, 0o600)
+                contacts_db = sqlite3.connect(str(contacts_destination))
+                try:
+                    contacts_integrity = contacts_db.execute("PRAGMA quick_check").fetchone()[0]
+                finally:
+                    contacts_db.close()
+                if contacts_integrity != "ok":
+                    raise RuntimeError("Integritätsprüfung fehlgeschlagen")
+                print(f"WhatsApp-Kontaktdatenbank geschützt extrahiert: {contacts_destination}")
+            except Exception as error:
+                contacts_destination.unlink(missing_ok=True)
+                print(
+                    f"Kontaktdatenbank konnte nicht neu extrahiert werden ({type(error).__name__}); "
+                    "der Medienimport ist davon nicht betroffen.",
+                    file=sys.stderr,
+                )
         else:
             print("Keine eindeutige ContactsV2.sqlite im WhatsApp-Backup gefunden.")
         print("Nachrichteninhalte wurden nicht ausgegeben.")
