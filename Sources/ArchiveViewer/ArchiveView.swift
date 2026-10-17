@@ -13,7 +13,7 @@ struct ArchiveView: View {
         .task { model.loadChats() }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Text("WhatsApp-Archiv")
+                Text("WhatsApp-Archiv \(WhatsAppArchiveApp.version)")
                     .font(.headline)
             }
         }

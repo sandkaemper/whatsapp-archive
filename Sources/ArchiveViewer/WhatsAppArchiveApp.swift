@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct WhatsAppArchiveApp: App {
+    static let version = "0.1"
+
     var body: some Scene {
         WindowGroup {
             ArchiveView()
