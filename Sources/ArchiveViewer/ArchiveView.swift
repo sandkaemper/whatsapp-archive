@@ -14,19 +14,21 @@ struct ArchiveView: View {
         .task { model.loadChats() }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Text("WhatsApp-Archiv \(WhatsAppArchiveApp.version)")
-                    .font(.headline)
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button(action: chooseBackupFolder) {
-                    if model.isImportingBackup {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label("Backup einlesen", systemImage: "iphone.and.arrow.down")
+                HStack(spacing: 14) {
+                    Text("WhatsApp-Archiv \(WhatsAppArchiveApp.version)")
+                        .font(.headline)
+                    Button(action: chooseBackupFolder) {
+                        if model.isImportingBackup {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("Backup einlesen", systemImage: "iphone.and.arrow.down")
+                        }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .disabled(model.isImportingBackup)
+                    .help("Ein neues verschlüsseltes iOS-Backup ins lokale Archiv übernehmen")
                 }
-                .disabled(model.isImportingBackup)
-                .help("Ein neues verschlüsseltes iOS-Backup ins lokale Archiv übernehmen")
             }
         }
         .alert("Backup einlesen", isPresented: $model.showBackupImportResult) {
