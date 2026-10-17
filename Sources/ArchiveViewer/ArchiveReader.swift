@@ -123,8 +123,7 @@ final class ArchiveReader {
     }
 
     private static let messageSelect = """
-    SELECT m.id, m.chat_id, m.sender_jid, m.sender_name, m.sent_at, m.message_type, m.is_from_me, m.text,
-           (SELECT COUNT(*) FROM media_references AS mr WHERE mr.message_id=m.id)
+    SELECT m.id, m.chat_id, m.sender_jid, m.sender_name, m.sent_at, m.message_type, m.is_from_me, m.text
     FROM messages AS m
     """
 
@@ -184,10 +183,45 @@ final class ArchiveReader {
                 messageType: optionalInt(statement, 5),
                 isFromMe: sqlite3_column_int(statement, 6) != 0,
                 text: string(statement, 7),
-                mediaCount: Int(sqlite3_column_int64(statement, 8))
+                media: []
             ))
         }
-        return messages
+        guard !messages.isEmpty else { return messages }
+
+        let placeholders = Array(repeating: "?", count: messages.count).joined(separator: ",")
+        let mediaStatement = try prepare(
+            database,
+            "SELECT message_id,source_media_row_id,local_path,file_size,title " +
+                "FROM media_references WHERE message_id IN (\(placeholders)) ORDER BY source_media_row_id"
+        )
+        defer { sqlite3_finalize(mediaStatement) }
+        for (offset, message) in messages.enumerated() {
+            bind(.text(message.id), to: mediaStatement, at: Int32(offset + 1))
+        }
+        var mediaByMessage: [String: [ArchivedMedia]] = [:]
+        while sqlite3_step(mediaStatement) == SQLITE_ROW {
+            let messageID = string(mediaStatement, 0) ?? ""
+            let mediaRowID = sqlite3_column_int64(mediaStatement, 1)
+            mediaByMessage[messageID, default: []].append(ArchivedMedia(
+                id: "\(messageID):\(mediaRowID)",
+                localPath: string(mediaStatement, 2),
+                fileSize: optionalInt(mediaStatement, 3).map(Int64.init),
+                title: string(mediaStatement, 4)
+            ))
+        }
+        return messages.map { message in
+            ArchivedMessage(
+                id: message.id,
+                chatID: message.chatID,
+                senderJID: message.senderJID,
+                senderName: message.senderName,
+                sentAt: message.sentAt,
+                messageType: message.messageType,
+                isFromMe: message.isFromMe,
+                text: message.text,
+                media: mediaByMessage[message.id] ?? []
+            )
+        }
     }
 
     private static func messageDate(_ database: OpaquePointer, id: String, chatID: String) throws -> Date? {

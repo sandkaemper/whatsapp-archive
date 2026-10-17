@@ -8,10 +8,11 @@ import plistlib
 import sqlite3
 import sys
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from iphone_backup_decrypt import EncryptedBackup
 from iphone_backup_decrypt.exceptions import IncorrectPassphraseError
+from iphone_backup_decrypt.utils import FilePlist
 from macos_keychain import backup_password
 
 
@@ -20,6 +21,7 @@ WHATSAPP_DOMAIN = "AppDomainGroup-group.net.whatsapp.WhatsApp.shared"
 CHAT_DB = "ChatStorage.sqlite"
 CONTACT_DB = "ContactsV2.sqlite"
 DEFAULT_OUTPUT = Path.home() / "Documents/WhatsAppArchive/Imports"
+DEFAULT_MEDIA_OUTPUT = Path.home() / "Documents/WhatsAppArchive"
 
 
 def default_backup() -> Path:
@@ -98,6 +100,88 @@ def main() -> int:
         print(f"Datei: {destination}")
         print(f"Größe: {actual_size:,} Bytes" + (f" (Manifest: {expected_size:,} Bytes)" if expected_size else ""))
         print(f"SQLite-Prüfung: {integrity}; Tabellen: {table_count}")
+
+        media_database = sqlite3.connect(destination.as_uri() + "?mode=ro&immutable=1", uri=True)
+        try:
+            media_database.execute("PRAGMA query_only = ON")
+            media_paths = sorted({
+                row[0] for row in media_database.execute(
+                    "SELECT ZMEDIALOCALPATH FROM ZWAMEDIAITEM "
+                    "WHERE ZMEDIALOCALPATH IS NOT NULL AND ZMEDIALOCALPATH != ''"
+                ) if isinstance(row[0], str)
+            })
+        finally:
+            media_database.close()
+
+        archive_root = DEFAULT_MEDIA_OUTPUT.resolve()
+        archive_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(archive_root, 0o700)
+        media_root = archive_root / "Media"
+        media_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(media_root, 0o700)
+        manifest_media: dict[str, bytes] = {}
+        requested_paths = [f"Message/{path}" for path in media_paths]
+        with backup.manifest_db_cursor() as cursor:
+            for start in range(0, len(requested_paths), 400):
+                batch = requested_paths[start:start + 400]
+                if not batch:
+                    continue
+                placeholders = ",".join("?" for _ in batch)
+                cursor.execute(
+                    f"SELECT relativePath, file FROM Files WHERE domain = ? AND flags = 1 "
+                    f"AND relativePath IN ({placeholders})",
+                    (WHATSAPP_DOMAIN, *batch),
+                )
+                manifest_media.update(cursor.fetchall())
+
+        copied = skipped = failed = 0
+        for index, media_path in enumerate(media_paths, start=1):
+            posix_path = PurePosixPath(media_path)
+            if posix_path.is_absolute() or not posix_path.parts or any(part in ("", ".", "..") for part in posix_path.parts):
+                failed += 1
+                continue
+            manifest_path = f"Message/{media_path}"
+            metadata_blob = manifest_media.get(manifest_path)
+            if metadata_blob is None:
+                failed += 1
+                continue
+            destination_path = (archive_root / Path(*posix_path.parts)).resolve()
+            if not destination_path.is_relative_to(archive_root):
+                failed += 1
+                continue
+            try:
+                file_metadata = FilePlist(metadata_blob)
+                file_size = file_metadata.filesize
+                backup_mtime = file_metadata.mtime.timestamp() if file_metadata.mtime else 0
+                if destination_path.is_file():
+                    local_mtime = destination_path.stat().st_mtime
+                    if (backup_mtime and local_mtime >= backup_mtime) or (
+                        not backup_mtime and file_size >= 0 and destination_path.stat().st_size == file_size
+                    ):
+                        skipped += 1
+                        continue
+                destination_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                parent = destination_path.parent
+                while parent != archive_root:
+                    os.chmod(parent, 0o700)
+                    parent = parent.parent
+                backup.extract_file(
+                    relative_path=manifest_path,
+                    domain_like=WHATSAPP_DOMAIN,
+                    output_filename=str(destination_path),
+                )
+                os.chmod(destination_path, 0o600)
+                copied += 1
+            except Exception:
+                destination_path.unlink(missing_ok=True)
+                failed += 1
+            if index % 250 == 0 or index == len(media_paths):
+                print(f"PROGRESS:Medien {index}/{len(media_paths)}", flush=True)
+
+        print(
+            f"Medienanhänge: {copied:,} neu kopiert, {skipped:,} bereits aktuell, "
+            f"{failed:,} im Backup nicht verfügbar oder nicht lesbar."
+        )
         with backup.manifest_db_cursor() as cursor:
             cursor.execute(
                 "SELECT domain, relativePath FROM Files WHERE domain = ? "
@@ -128,7 +212,7 @@ def main() -> int:
             print(f"WhatsApp-Kontaktdatenbank ebenfalls geschützt extrahiert: {contacts_destination}")
         else:
             print("Keine eindeutige ContactsV2.sqlite im WhatsApp-Backup gefunden.")
-        print("Es wurden keine Nachrichteninhalte ausgegeben und keine Medien extrahiert.")
+        print("Nachrichteninhalte wurden nicht ausgegeben.")
         return 0
     except IncorrectPassphraseError:
         print("Das Backup-Passwort wurde nicht akzeptiert.", file=sys.stderr)

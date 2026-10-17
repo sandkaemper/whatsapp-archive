@@ -18,7 +18,40 @@ struct ArchivedMessage: Identifiable, Hashable {
     let messageType: Int?
     let isFromMe: Bool
     let text: String?
-    let mediaCount: Int
+    let media: [ArchivedMedia]
+}
+
+struct ArchivedMedia: Identifiable, Hashable {
+    let id: String
+    let localPath: String?
+    let fileSize: Int64?
+    let title: String?
+
+    var fileURL: URL? {
+        guard let localPath, !localPath.hasPrefix("/") else { return nil }
+        let components = localPath.split(separator: "/")
+        guard !components.isEmpty, !components.contains("..") else { return nil }
+        let archiveRoot = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/WhatsAppArchive", isDirectory: true)
+            .standardizedFileURL
+        let url = components.reduce(archiveRoot) { $0.appendingPathComponent(String($1)) }
+            .standardizedFileURL
+        return url.path.hasPrefix(archiveRoot.path + "/") ? url : nil
+    }
+
+    var displayName: String {
+        fileURL?.lastPathComponent ?? title ?? "Anhang"
+    }
+
+    var systemImage: String {
+        switch fileURL?.pathExtension.lowercased() {
+        case "jpg", "jpeg", "png", "gif", "webp", "heic", "tif", "tiff": "photo"
+        case "mp4", "mov", "m4v": "video"
+        case "opus", "mp3", "m4a", "aac", "wav": "waveform"
+        case "pdf": "doc.richtext"
+        default: "paperclip"
+        }
+    }
 }
 
 struct MessageSearchResult: Identifiable, Hashable {

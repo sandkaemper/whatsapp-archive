@@ -232,7 +232,8 @@ private struct ConversationView: View {
                             ForEach(model.messages) { message in
                                 MessageBubble(message: message, chatTitle: chat.title,
                                               isGroupChat: chat.sessionType == 1 || chat.sessionType == 5,
-                                              highlighted: message.id == model.highlightedMessageID)
+                                              highlighted: message.id == model.highlightedMessageID,
+                                              onOpenAttachment: { NSWorkspace.shared.open($0) })
                                     .id(message.id)
                             }
                         }
@@ -269,6 +270,7 @@ private struct MessageBubble: View {
     let chatTitle: String
     let isGroupChat: Bool
     let highlighted: Bool
+    let onOpenAttachment: (URL) -> Void
 
     private var alignment: HorizontalAlignment { message.isFromMe ? .trailing : .leading }
     private var bubbleColor: Color { message.isFromMe ? Color.green.opacity(0.17) : Color(nsColor: .controlBackgroundColor) }
@@ -283,11 +285,33 @@ private struct MessageBubble: View {
                         Text(sender).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
-                Text(message.text?.isEmpty == false ? message.text! : fallbackText)
-                    .font(.body).textSelection(.enabled).frame(maxWidth: 620, alignment: .leading)
+                if let text = message.text, !text.isEmpty {
+                    Text(text)
+                        .font(.body).textSelection(.enabled).frame(maxWidth: 620, alignment: .leading)
+                } else if message.media.isEmpty {
+                    Text(fallbackText)
+                        .font(.body).textSelection(.enabled).frame(maxWidth: 620, alignment: .leading)
+                }
+                ForEach(message.media) { attachment in
+                    let fileURL = attachment.fileURL
+                    let isAvailable = fileURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+                    Button {
+                        if isAvailable, let fileURL { onOpenAttachment(fileURL) }
+                    } label: {
+                        Label(
+                            isAvailable ? attachment.displayName : "\(attachment.displayName) (nicht im Backup)",
+                            systemImage: isAvailable ? attachment.systemImage : "exclamationmark.triangle"
+                        )
+                        .font(.caption)
+                        .lineLimit(1)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(!isAvailable)
+                    .help(isAvailable ? "Anhang in der Vorschau öffnen" : "Diese Datei ist im ausgewählten Backup nicht vorhanden")
+                }
                 HStack(spacing: 6) {
-                    if message.mediaCount > 0 {
-                        Label("\(message.mediaCount) Anhang", systemImage: "paperclip")
+                    if !message.media.isEmpty {
+                        Label("\(message.media.count) \(message.media.count == 1 ? "Anhang" : "Anhänge")", systemImage: "paperclip")
                     }
                     if let date = message.sentAt {
                         Text(date.formatted(date: .abbreviated, time: .shortened))
@@ -307,7 +331,6 @@ private struct MessageBubble: View {
     }
 
     private var fallbackText: String {
-        if message.mediaCount > 0 { return "Medienanhang (Datei noch nicht in die App kopiert)" }
         if let type = message.messageType { return "Nachricht oder Ereignis (Typ \(type))" }
         return "Nachricht ohne Text"
     }

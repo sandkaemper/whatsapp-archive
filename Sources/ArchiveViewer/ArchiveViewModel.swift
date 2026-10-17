@@ -54,7 +54,7 @@ final class ArchiveViewModel: ObservableObject {
     func importBackup(at backupURL: URL) {
         guard !isImportingBackup else { return }
         isImportingBackup = true
-        backupImportStatus = "Backup wird entschlüsselt und Kontakte werden extrahiert …"
+        backupImportStatus = "Chats, Kontakte und Medien werden aus dem Backup extrahiert …"
         backupImportResult = ""
 
         Task {
@@ -71,7 +71,12 @@ final class ArchiveViewModel: ObservableObject {
                     throw BackupImportError("Python-Umgebung oder Importskripte fehlen im Projektordner.")
                 }
 
-                _ = try await Self.runPython(pythonURL, scriptURL: extractorURL, arguments: [backupURL.path])
+                _ = try await Self.runPython(
+                    pythonURL,
+                    scriptURL: extractorURL,
+                    arguments: [backupURL.path],
+                    progress: { [self] status in self.backupImportStatus = status }
+                )
                 backupImportStatus = "Chats und Kontaktnamen werden ins Archiv übernommen …"
                 _ = try await Self.runPython(pythonURL, scriptURL: importerURL, arguments: [])
                 let refreshedChats = try await refreshChats()
@@ -83,7 +88,7 @@ final class ArchiveViewModel: ObservableObject {
                     messages = []
                 }
                 errorMessage = nil
-                backupImportResult = "Backup erfolgreich eingelesen. Chats, Nachrichten und verfügbare Kontaktnamen sind aktualisiert."
+                backupImportResult = "Backup erfolgreich eingelesen. Chats, Nachrichten, Kontaktnamen und verfügbare Medienanhänge sind aktualisiert."
             } catch {
                 backupImportResult = "Backup konnte nicht eingelesen werden.\n\n\(error.localizedDescription)"
             }
@@ -104,20 +109,41 @@ final class ArchiveViewModel: ObservableObject {
     private static func runPython(
         _ pythonURL: URL,
         scriptURL: URL,
-        arguments: [String]
+        arguments: [String],
+        progress: ((String) -> Void)? = nil
     ) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
                 let output = Pipe()
                 process.executableURL = pythonURL
-                process.arguments = [scriptURL.path] + arguments
+                process.arguments = ["-u", scriptURL.path] + arguments
                 process.standardOutput = output
                 process.standardError = output
                 do {
                     try process.run()
                     try? output.fileHandleForWriting.close()
-                    let data = output.fileHandleForReading.readDataToEndOfFile()
+                    var data = Data()
+                    var lineBuffer = Data()
+                    let reader = output.fileHandleForReading
+                    while true {
+                        let chunk = reader.readData(ofLength: 8_192)
+                        guard !chunk.isEmpty else { break }
+                        data.append(chunk)
+                        lineBuffer.append(chunk)
+                        while let newline = lineBuffer.range(of: Data([0x0A])) {
+                            let lineData = lineBuffer.subdata(in: lineBuffer.startIndex..<newline.lowerBound)
+                            lineBuffer.removeSubrange(lineBuffer.startIndex..<newline.upperBound)
+                            if let line = String(data: lineData, encoding: .utf8), line.hasPrefix("PROGRESS:") {
+                                let status = String(line.dropFirst("PROGRESS:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                                DispatchQueue.main.async { progress?(status) }
+                            }
+                        }
+                    }
+                    if let line = String(data: lineBuffer, encoding: .utf8), line.hasPrefix("PROGRESS:") {
+                        let status = String(line.dropFirst("PROGRESS:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        DispatchQueue.main.async { progress?(status) }
+                    }
                     process.waitUntilExit()
                     let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                     guard process.terminationStatus == 0 else {

@@ -9,7 +9,7 @@ Die erste SwiftUI-Leseoberfläche ist ein lokales, schreibgeschütztes Archivfen
 open .build/WhatsAppArchive.app
 ```
 
-Die App benötigt macOS 14 oder neuer. Anhänge erscheinen zunächst als Verweise, da die Mediendateien noch nicht kopiert werden.
+Die App benötigt macOS 14 oder neuer. Verfügbare Anhänge werden beim Einlesen eines Backups ebenfalls entschlüsselt und lokal gespeichert. In einer Nachricht lassen sie sich per Klick in der macOS-Vorschau öffnen.
 
 Über **Backup einlesen** unter dem Suchfeld in der linken Seitenleiste kann ein neues Finder-Backup ausgewählt werden. Die App entschlüsselt daraus die WhatsApp-Chatdatenbank und Kontakte, importiert sie inkrementell ins lokale Archiv und aktualisiert danach die Chatliste. Beim ersten Lauf wird das Backup-Passwort verdeckt abgefragt und im macOS-Schlüsselbund gespeichert. Dafür müssen die Projektdateien einschließlich `.venv` auf dem Mac vorhanden sein; ein verschlüsseltes Backup wird benötigt.
 
@@ -53,7 +53,7 @@ Das Backup-Passwort wird bei der ersten Verwendung verdeckt abgefragt und im mac
 .venv/bin/python extract_chat_database.py "/Pfad/zum/iOS-Backup"
 ```
 
-Das Skript verlangt genau einen `ChatStorage.sqlite`-Eintrag in der WhatsApp-Shared-Domain und schreibt die Datenbank nach `~/Documents/WhatsAppArchive/Imports/`. Zusätzlich extrahiert es `ContactsV2.sqlite`, damit Gruppenmitglieder, soweit sie im Backup zuordenbar sind, mit lesbaren Namen angezeigt werden. Beide Dateien werden mit restriktiven Dateirechten angelegt; bestehende Dateien werden nicht überschrieben. Eine SQLite-Integritätsprüfung gibt nur Status und Tabellenanzahl aus, keine Nachrichtentexte. Medien bleiben im Backup.
+Das Skript verlangt genau einen `ChatStorage.sqlite`-Eintrag in der WhatsApp-Shared-Domain und schreibt die Datenbank nach `~/Documents/WhatsAppArchive/Imports/`. Zusätzlich extrahiert es `ContactsV2.sqlite`, damit Gruppenmitglieder, soweit sie im Backup zuordenbar sind, mit lesbaren Namen angezeigt werden. Die in Nachrichten referenzierten Medien werden nach `~/Documents/WhatsAppArchive/Media/` kopiert. Bereits vorhandene Dateien werden anhand des Backup-Änderungsdatums übersprungen. Datenbank und Medienordner bleiben lokal und erhalten restriktive Dateirechte. Eine SQLite-Integritätsprüfung gibt nur Status und Tabellenanzahl aus, keine Nachrichtentexte.
 
 ### Chatdaten lokal in ein Archiv importieren
 
