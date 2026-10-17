@@ -7,6 +7,7 @@ import os
 import plistlib
 import sqlite3
 import sys
+from collections import Counter
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
@@ -135,24 +136,32 @@ def main() -> int:
                 manifest_media.update(cursor.fetchall())
 
         copied = skipped = failed = 0
+        failure_reasons: Counter[str] = Counter()
         for index, media_path in enumerate(media_paths, start=1):
             posix_path = PurePosixPath(media_path)
             if posix_path.is_absolute() or not posix_path.parts or any(part in ("", ".", "..") for part in posix_path.parts):
                 failed += 1
+                failure_reasons["Ungültiger Dateipfad"] += 1
                 continue
             manifest_path = f"Message/{media_path}"
             metadata_blob = manifest_media.get(manifest_path)
             if metadata_blob is None:
                 failed += 1
+                failure_reasons["Datei fehlt im Backup-Manifest"] += 1
                 continue
             destination_path = (archive_root / Path(*posix_path.parts)).resolve()
             if not destination_path.is_relative_to(archive_root):
                 failed += 1
+                failure_reasons["Dateipfad liegt außerhalb des Archivordners"] += 1
                 continue
             try:
                 file_metadata = FilePlist(metadata_blob)
                 file_size = file_metadata.filesize
-                backup_mtime = file_metadata.mtime.timestamp() if file_metadata.mtime else 0
+                mtime_value = file_metadata.mtime
+                backup_mtime = (
+                    mtime_value.timestamp() if isinstance(mtime_value, datetime)
+                    else float(mtime_value or 0)
+                )
                 if destination_path.is_file():
                     local_mtime = destination_path.stat().st_mtime
                     if (backup_mtime and local_mtime >= backup_mtime) or (
@@ -175,6 +184,7 @@ def main() -> int:
             except Exception:
                 destination_path.unlink(missing_ok=True)
                 failed += 1
+                failure_reasons["Entschlüsselung oder Dateizugriff fehlgeschlagen"] += 1
             if index % 250 == 0 or index == len(media_paths):
                 print(f"PROGRESS:Medien {index}/{len(media_paths)}", flush=True)
 
@@ -182,6 +192,8 @@ def main() -> int:
             f"Medienanhänge: {copied:,} neu kopiert, {skipped:,} bereits aktuell, "
             f"{failed:,} im Backup nicht verfügbar oder nicht lesbar."
         )
+        for reason, count in failure_reasons.most_common():
+            print(f"Medienhinweis: {count:,} – {reason}")
         with backup.manifest_db_cursor() as cursor:
             cursor.execute(
                 "SELECT domain, relativePath FROM Files WHERE domain = ? "
