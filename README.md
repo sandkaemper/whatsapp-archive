@@ -43,6 +43,8 @@ cd WhatsAppArchive
 
 Die Version `iphone-backup-decrypt==0.11.2` ist festgesetzt. Versionen unter 0.10.0 haben eine veröffentlichte Sicherheitslücke bei der Verarbeitung speziell präparierter Backups; nutze für fremde oder nicht vertrauenswürdige Backups keine ältere Version.
 
+Das Backup-Passwort wird bei der ersten Verwendung verdeckt abgefragt und im macOS-Anmeldeschlüsselbund gespeichert. Die Skripte lesen es für spätere Läufe von dort. Der Schlüsselbund kann bei Bedarf eine macOS-Bestätigung anzeigen. Das Passwort wird nicht in Projektdateien oder Kommandozeilenargumente geschrieben.
+
 ### Nur die Chatdatenbank extrahieren
 
 ```sh

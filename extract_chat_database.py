@@ -6,13 +6,13 @@ from __future__ import annotations
 import os
 import plistlib
 import sqlite3
-import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 
 from iphone_backup_decrypt import EncryptedBackup
 from iphone_backup_decrypt.exceptions import IncorrectPassphraseError
+from macos_keychain import backup_password
 
 
 DEFAULT_BACKUP_ROOT = Path.home() / "Library/Application Support/MobileSync/Backup"
@@ -20,24 +20,6 @@ WHATSAPP_DOMAIN = "AppDomainGroup-group.net.whatsapp.WhatsApp.shared"
 CHAT_DB = "ChatStorage.sqlite"
 CONTACT_DB = "ContactsV2.sqlite"
 DEFAULT_OUTPUT = Path.home() / "Documents/WhatsAppArchive/Imports"
-
-
-def password_from_macos_dialog() -> str:
-    script = (
-        'text returned of (display dialog '
-        '"Passwort für das verschlüsselte iOS-Backup eingeben:" '
-        'default answer "" with hidden answer '
-        'buttons {"Abbrechen", "Entschlüsseln"} default button "Entschlüsseln")'
-    )
-    result = subprocess.run(
-        ["/usr/bin/osascript", "-e", script],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise RuntimeError("Passworteingabe wurde abgebrochen oder konnte nicht geöffnet werden.")
-    return result.stdout.rstrip("\n")
 
 
 def default_backup() -> Path:
@@ -62,10 +44,11 @@ def main() -> int:
         print("Kein vollständiges iOS-Backup-Manifest im angegebenen Ordner gefunden.", file=sys.stderr)
         return 2
 
-    password = password_from_macos_dialog()
+    password = ""
     backup = None
     destination: Path | None = None
     try:
+        password = backup_password(backup_dir)
         backup = EncryptedBackup(backup_directory=str(backup_dir), passphrase=password)
         backup._decrypt_manifest_db_file()
         password = ""

@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-import subprocess
 import sys
 from pathlib import Path
 
 from iphone_backup_decrypt import EncryptedBackup
 from iphone_backup_decrypt.utils import FilePlist
+from macos_keychain import backup_password
 
 
 BACKUP_ROOT = Path.home() / "Library/Application Support/MobileSync/Backup"
@@ -18,21 +18,6 @@ IMPORTS = Path.home() / "Documents/WhatsAppArchive/Imports"
 ARCHIVE = Path.home() / "Documents/WhatsAppArchive/Archive/whatsapp-archive.sqlite"
 WHATSAPP_DOMAIN = "AppDomainGroup-group.net.whatsapp.WhatsApp.shared"
 APPLE_EPOCH_OFFSET = 978_307_200
-
-
-def password_from_dialog() -> str:
-    script = (
-        'text returned of (display dialog '
-        '"Passwort für das verschlüsselte iOS-Backup eingeben:" '
-        'default answer "" with hidden answer '
-        'buttons {"Abbrechen", "Prüfen"} default button "Prüfen")'
-    )
-    result = subprocess.run(
-        ["/usr/bin/osascript", "-e", script], capture_output=True, text=True
-    )
-    if result.returncode:
-        raise RuntimeError("Passworteingabe abgebrochen oder Dialog nicht verfügbar.")
-    return result.stdout.rstrip("\n")
 
 
 def latest_backup() -> Path | None:
@@ -148,7 +133,7 @@ def main() -> int:
         print(f"Zeilen Quelle/Archiv (Chats, Nachrichten, Medienverweise): {source_counts} / {archive_counts}")
         print(f"Nachrichteninhalte per Hash verglichen: {compared:,}; Abweichungen: {mismatches}")
 
-        password = password_from_dialog()
+        password = backup_password(backup_path)
         backup_reader = EncryptedBackup(backup_directory=str(backup_path), passphrase=password)
         backup_reader._decrypt_manifest_db_file()
         password = ""
