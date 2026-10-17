@@ -123,7 +123,7 @@ final class ArchiveReader {
     }
 
     private static let messageSelect = """
-    SELECT m.id, m.chat_id, m.sender_jid, m.sent_at, m.message_type, m.is_from_me, m.text,
+    SELECT m.id, m.chat_id, m.sender_jid, m.sender_name, m.sent_at, m.message_type, m.is_from_me, m.text,
            (SELECT COUNT(*) FROM media_references AS mr WHERE mr.message_id=m.id)
     FROM messages AS m
     """
@@ -179,11 +179,12 @@ final class ArchiveReader {
                 id: string(statement, 0) ?? "",
                 chatID: string(statement, 1) ?? "",
                 senderJID: string(statement, 2),
-                sentAt: optionalDate(statement, 3),
-                messageType: optionalInt(statement, 4),
-                isFromMe: sqlite3_column_int(statement, 5) != 0,
-                text: string(statement, 6),
-                mediaCount: Int(sqlite3_column_int64(statement, 7))
+                senderName: string(statement, 3),
+                sentAt: optionalDate(statement, 4),
+                messageType: optionalInt(statement, 5),
+                isFromMe: sqlite3_column_int(statement, 6) != 0,
+                text: string(statement, 7),
+                mediaCount: Int(sqlite3_column_int64(statement, 8))
             ))
         }
         return messages

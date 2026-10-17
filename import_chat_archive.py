@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS messages (
     source_stanza_id TEXT,
     source_row_id INTEGER,
     sender_jid TEXT,
+    sender_name TEXT,
     sent_at REAL,
     source_date REAL,
     message_type INTEGER,
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_chat_date ON messages(chat_id, sent_at, id);
 CREATE INDEX IF NOT EXISTS messages_sender ON messages(sender_jid);
+CREATE INDEX IF NOT EXISTS messages_source_row ON messages(source_row_id);
 CREATE TABLE IF NOT EXISTS media_references (
     message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     source_media_row_id INTEGER NOT NULL,
@@ -124,6 +126,9 @@ def main() -> int:
             raise RuntimeError("Die Quelldatenbank besteht die SQLite-Integritätsprüfung nicht.")
 
         archive_db.executescript(SCHEMA)
+        message_columns = {row[1] for row in archive_db.execute("PRAGMA table_info(messages)")}
+        if "sender_name" not in message_columns:
+            archive_db.execute("ALTER TABLE messages ADD COLUMN sender_name TEXT")
         archive_db.execute("PRAGMA journal_mode = WAL")
         archive_db.execute("PRAGMA synchronous = FULL")
         expected_chats = source_db.execute("SELECT count(*) FROM ZWACHATSESSION").fetchone()[0]
@@ -157,8 +162,18 @@ def main() -> int:
                 [(title, session_type, datetime.now(timezone.utc).isoformat(timespec="seconds"), chat_id)
                  for chat_id, _jid, title, session_type in chat_ids.values()],
             )
+            sender_rows = source_db.execute(
+                "SELECT m.Z_PK, COALESCE(NULLIF(TRIM(m.ZPUSHNAME),''), "
+                "NULLIF(TRIM(g.ZFIRSTNAME),''), NULLIF(TRIM(g.ZCONTACTNAME),'')) "
+                "FROM ZWAMESSAGE AS m LEFT JOIN ZWAGROUPMEMBER AS g ON g.Z_PK=m.ZGROUPMEMBER"
+            )
+            archive_db.executemany(
+                "UPDATE messages SET sender_name=? WHERE source_row_id=? "
+                "AND COALESCE(sender_name,'') != COALESCE(?,'')",
+                ((name, row_id, name) for row_id, name in sender_rows),
+            )
             archive_db.commit()
-            print("Nachrichten waren bereits importiert; Chat-Titel wurden mit dem aktuellen Export abgeglichen.")
+            print("Nachrichten waren bereits importiert; Chat-Titel und Absendernamen wurden abgeglichen.")
             return 0
 
         media_by_id = {
@@ -179,8 +194,9 @@ def main() -> int:
         cursor = source_db.execute(
             "SELECT m.Z_PK, m.ZSTANZAID, m.ZCHATSESSION, m.ZFROMJID, "
             "m.ZMESSAGEDATE, m.ZSENTDATE, m.ZMESSAGETYPE, m.ZISFROMME, "
-            "m.ZTEXT, m.ZMEDIAITEM "
-            "FROM ZWAMESSAGE AS m ORDER BY m.Z_PK"
+            "m.ZTEXT, m.ZMEDIAITEM, m.ZPUSHNAME, g.ZFIRSTNAME, g.ZCONTACTNAME "
+            "FROM ZWAMESSAGE AS m LEFT JOIN ZWAGROUPMEMBER AS g ON g.Z_PK=m.ZGROUPMEMBER "
+            "ORDER BY m.Z_PK"
         )
         archive_db.execute("BEGIN IMMEDIATE")
         # Include chats with no message rows as well as active conversations.
@@ -193,7 +209,8 @@ def main() -> int:
             )
         chats_done = len(chat_ids)
         for row in cursor:
-            row_id, stanza_value, source_chat_id, sender_value, date_value, sent_value, type_value, from_me, body_value, media_id = row
+            (row_id, stanza_value, source_chat_id, sender_value, date_value, sent_value,
+             type_value, from_me, body_value, media_id, push_name, member_first_name, member_name) = row
             chat = chat_ids.get(int(source_chat_id)) if source_chat_id is not None else None
             if chat is None:
                 # Do not silently discard a row whose chat relationship is broken.
@@ -208,6 +225,11 @@ def main() -> int:
             is_duplicate_stanza = stanza_id is not None and (int(source_chat_id), stanza_id) in duplicate_stanzas
             msg_id = message_key(chat_id, stanza_id, int(row_id), duplicate_stanza=is_duplicate_stanza)
             sender = text_or_none(sender_value)
+            sender_name = next(
+                (name for value in (push_name, member_first_name, member_name)
+                 if (name := text_or_none(value)) and name.strip()),
+                None,
+            )
             content_hash = content_fingerprint(
                 (chat_id, stanza_id, sender, source_date, type_value, from_me, text_value, media_id)
             )
@@ -216,13 +238,14 @@ def main() -> int:
                 old_id = message_key(chat_id, stanza_id, int(row_id))
                 archive_db.execute("DELETE FROM messages WHERE id = ?", (old_id,))
             archive_db.execute(
-                "INSERT INTO messages(id,chat_id,source_stanza_id,source_row_id,sender_jid,sent_at,source_date,"
-                "message_type,is_from_me,text,content_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(id) DO UPDATE SET sender_jid=excluded.sender_jid,sent_at=excluded.sent_at,"
+                "INSERT INTO messages(id,chat_id,source_stanza_id,source_row_id,sender_jid,sender_name,sent_at,source_date,"
+                "message_type,is_from_me,text,content_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET sender_jid=excluded.sender_jid,sender_name=excluded.sender_name,sent_at=excluded.sent_at,"
                 "source_date=excluded.source_date,message_type=excluded.message_type,is_from_me=excluded.is_from_me,"
                 "text=excluded.text,content_hash=excluded.content_hash,updated_at=excluded.updated_at "
-                "WHERE messages.content_hash != excluded.content_hash",
-                (msg_id, chat_id, stanza_id, int(row_id), sender, sent_at or sent_date, source_date,
+                "WHERE messages.content_hash != excluded.content_hash "
+                "OR COALESCE(messages.sender_name,'') != COALESCE(excluded.sender_name,'')",
+                (msg_id, chat_id, stanza_id, int(row_id), sender, sender_name, sent_at or sent_date, source_date,
                  type_value, from_me, text_value, content_hash, imported_at),
             )
             if media_id is not None and int(media_id) in media_by_id:

@@ -176,6 +176,7 @@ private struct ConversationView: View {
                                 .buttonStyle(.bordered).padding(.vertical, 8)
                             ForEach(model.messages) { message in
                                 MessageBubble(message: message, chatTitle: chat.title,
+                                              isGroupChat: chat.sessionType == 1 || chat.sessionType == 5,
                                               highlighted: message.id == model.highlightedMessageID)
                                     .id(message.id)
                             }
@@ -211,6 +212,7 @@ private struct ConversationView: View {
 private struct MessageBubble: View {
     let message: ArchivedMessage
     let chatTitle: String
+    let isGroupChat: Bool
     let highlighted: Bool
 
     private var alignment: HorizontalAlignment { message.isFromMe ? .trailing : .leading }
@@ -220,8 +222,11 @@ private struct MessageBubble: View {
         HStack {
             if message.isFromMe { Spacer(minLength: 90) }
             VStack(alignment: alignment, spacing: 5) {
-                if !message.isFromMe, let sender = message.senderJID, sender != chatTitle {
-                    Text(sender).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+                if !message.isFromMe {
+                    let sender = isGroupChat ? (message.senderName ?? message.senderJID) : message.senderJID
+                    if let sender, sender != chatTitle {
+                        Text(sender).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 Text(message.text?.isEmpty == false ? message.text! : fallbackText)
                     .font(.body).textSelection(.enabled).frame(maxWidth: 620, alignment: .leading)

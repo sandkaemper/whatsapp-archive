@@ -13,6 +13,7 @@ struct ArchivedMessage: Identifiable, Hashable {
     let id: String
     let chatID: String
     let senderJID: String?
+    let senderName: String?
     let sentAt: Date?
     let messageType: Int?
     let isFromMe: Bool
