@@ -14,21 +14,8 @@ struct ArchiveView: View {
         .task { model.loadChats() }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                HStack(spacing: 14) {
-                    Text("WhatsApp-Archiv \(WhatsAppArchiveApp.version)")
-                        .font(.headline)
-                    Button(action: chooseBackupFolder) {
-                        if model.isImportingBackup {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label("Backup einlesen", systemImage: "iphone.and.arrow.down")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.green)
-                    .disabled(model.isImportingBackup)
-                    .help("Ein neues verschlüsseltes iOS-Backup ins lokale Archiv übernehmen")
-                }
+                Text("WhatsApp-Archiv \(WhatsAppArchiveApp.version)")
+                    .font(.headline)
             }
         }
         .alert("Backup einlesen", isPresented: $model.showBackupImportResult) {
@@ -77,6 +64,28 @@ struct ArchiveView: View {
             .padding(10)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 9))
             .padding(12)
+
+            Button(action: chooseBackupFolder) {
+                HStack(spacing: 8) {
+                    if model.isImportingBackup {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "iphone.and.arrow.down")
+                    }
+                    Text(model.isImportingBackup ? model.backupImportStatus : "Backup einlesen")
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.green)
+            .disabled(model.isImportingBackup)
+            .help("Ein neues verschlüsseltes iOS-Backup ins lokale Archiv übernehmen")
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
 
             if model.isImportingBackup {
                 HStack(spacing: 8) {
