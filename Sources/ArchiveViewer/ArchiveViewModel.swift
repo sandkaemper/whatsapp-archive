@@ -30,6 +30,10 @@ final class ArchiveViewModel: ObservableObject {
     @Published var backupImportResult = ""
     @Published var showBackupImportResult = false
     @Published var showMergeSheet = false
+    @Published var showRestoreConfirmation = false
+    @Published var archiveOperationMessage = ""
+    @Published var showArchiveOperationResult = false
+    private var pendingRestoreURL: URL?
 
     private let reader: ArchiveReader
     private let archiveURL: URL
@@ -90,14 +94,14 @@ final class ArchiveViewModel: ObservableObject {
                     throw BackupImportError("Python-Umgebung oder Importskripte fehlen im Projektordner.")
                 }
 
-                _ = try await Self.runPython(
+                let extractionReport = try await Self.runPython(
                     pythonURL,
                     scriptURL: extractorURL,
                     arguments: [backupURL.path],
                     progress: { [self] status in self.backupImportStatus = status }
                 )
                 backupImportStatus = "Chats und Kontaktnamen werden ins Archiv übernommen …"
-                _ = try await Self.runPython(pythonURL, scriptURL: importerURL, arguments: [])
+                let importReport = try await Self.runPython(pythonURL, scriptURL: importerURL, arguments: [])
                 let refreshedSourceChats = try await refreshChats()
                 sourceChats = refreshedSourceChats
                 let refreshedChats = Self.applying(savedMerges.merges, to: refreshedSourceChats)
@@ -109,13 +113,62 @@ final class ArchiveViewModel: ObservableObject {
                     messages = []
                 }
                 errorMessage = nil
-                backupImportResult = "Backup erfolgreich eingelesen. Chats, Nachrichten, Kontaktnamen und verfügbare Medienanhänge sind aktualisiert."
+                backupImportResult = "Backup erfolgreich eingelesen.\n\n\(importReport)\n\n\(Self.relevantMediaReport(from: extractionReport))"
             } catch {
-                backupImportResult = "Backup konnte nicht eingelesen werden.\n\n\(error.localizedDescription)"
+                backupImportResult = "Backup konnte nicht vollständig eingelesen werden.\n\n\(error.localizedDescription)\n\nDu kannst denselben Import erneut starten. Bereits übernommene Nachrichten werden anhand ihrer stabilen IDs abgeglichen; dadurch entstehen beim Fortsetzen keine Duplikate."
             }
             isImportingBackup = false
             backupImportStatus = ""
             showBackupImportResult = true
+        }
+    }
+
+    private static func relevantMediaReport(from report: String) -> String {
+        report.split(separator: "\n").map(String.init).first(where: { $0.hasPrefix("Medienanhänge:") })
+            ?? "Der Medienstatus wurde vom Extraktor nicht ausgegeben."
+    }
+
+    func createArchiveBackup(at destination: URL) {
+        runArchiveOperation(script: "backup_archive.py", arguments: [destination.path], success: "Archiv einschließlich Medien und Chat-Zusammenführungen wurde gesichert.")
+    }
+
+    func requestArchiveRestore(from source: URL) {
+        pendingRestoreURL = source
+        showRestoreConfirmation = true
+    }
+
+    func restoreArchiveBackup() {
+        guard let source = pendingRestoreURL else { return }
+        pendingRestoreURL = nil
+        runArchiveOperation(script: "restore_archive.py", arguments: [source.path], success: "Archiv wurde wiederhergestellt.")
+    }
+
+    private func runArchiveOperation(script: String, arguments: [String], success: String) {
+        guard !isImportingBackup else { return }
+        isImportingBackup = true
+        backupImportStatus = script == "backup_archive.py" ? "Archiv wird gesichert …" : "Archiv wird wiederhergestellt …"
+        Task {
+            do {
+                let projectRoot = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+                let pythonURL = projectRoot.appendingPathComponent(".venv/bin/python")
+                let scriptURL = projectRoot.appendingPathComponent(script)
+                guard FileManager.default.isExecutableFile(atPath: pythonURL.path), FileManager.default.fileExists(atPath: scriptURL.path) else {
+                    throw BackupImportError("Python-Umgebung oder Archivskript fehlt im Projektordner.")
+                }
+                _ = try await Self.runPython(pythonURL, scriptURL: scriptURL, arguments: arguments)
+                if script == "restore_archive.py" {
+                    didStartChatLoad = false
+                    selectedChat = nil
+                    messages = []
+                    loadChats()
+                }
+                archiveOperationMessage = success
+            } catch {
+                archiveOperationMessage = "Archivvorgang fehlgeschlagen.\n\n\(error.localizedDescription)"
+            }
+            isImportingBackup = false
+            backupImportStatus = ""
+            showArchiveOperationResult = true
         }
     }
 

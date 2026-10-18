@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Validate and restore a WhatsAppArchive ZIP backup."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import shutil
+import sqlite3
+import sys
+import tempfile
+import zipfile
+from pathlib import Path, PurePosixPath
+
+ROOT = Path.home() / "Documents/WhatsAppArchive"
+ALLOWED_PREFIXES = ("Archive/", "Media/")
+REQUIRED_DB = "Archive/whatsapp-archive.sqlite"
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        raise SystemExit("Aufruf: restore_archive.py SICHERUNG.zip")
+    source = Path(sys.argv[1]).expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError(f"Sicherung nicht gefunden: {source}")
+    with zipfile.ZipFile(source) as archive:
+        names = archive.namelist()
+        if len(names) != len(set(names)):
+            raise ValueError("Sicherung enthält doppelte Dateipfade.")
+        manifest = json.loads(archive.read("manifest.json"))
+        if manifest.get("format") != 1 or REQUIRED_DB not in manifest.get("sha256", {}):
+            raise ValueError("Unbekanntes Sicherungsformat oder Archivdatenbank fehlt.")
+        payload = set(manifest["sha256"])
+        if payload != set(names) - {"manifest.json"}:
+            raise ValueError("Dateiliste in der Sicherung stimmt nicht mit dem Manifest überein.")
+        for name in payload:
+            relative = PurePosixPath(name)
+            if relative.is_absolute() or ".." in relative.parts or not name.startswith(ALLOWED_PREFIXES):
+                raise ValueError(f"Ungültiger Sicherungspfad: {name}")
+            digest_builder = hashlib.sha256()
+            with archive.open(name) as item:
+                for block in iter(lambda: item.read(1024 * 1024), b""):
+                    digest_builder.update(block)
+            digest = digest_builder.hexdigest()
+            if digest != manifest["sha256"][name]:
+                raise ValueError(f"Prüfsumme stimmt nicht: {name}")
+        with tempfile.TemporaryDirectory(prefix="whatsapp-archive-restore-") as temp:
+            stage = Path(temp) / "stage"
+            for name in payload:
+                destination = stage / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(name) as item, destination.open("wb") as output:
+                    shutil.copyfileobj(item, output, length=1024 * 1024)
+                os.chmod(destination, 0o600)
+            database_path = stage / REQUIRED_DB
+            with sqlite3.connect(database_path) as database:
+                if database.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                    raise ValueError("Die Archivdatenbank besteht die Integritätsprüfung nicht.")
+                required_tables = {row[0] for row in database.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if not {"chats", "messages", "media_references"}.issubset(required_tables):
+                    raise ValueError("Die Datenbank hat nicht das erwartete WhatsAppArchive-Schema.")
+            ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+            archive_dir = ROOT / "Archive"
+            archive_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            staged_media = stage / "Media"
+            media_root = ROOT / "Media"
+            old_dir = Path(temp) / "previous"
+            old_dir.mkdir()
+            targets = [archive_dir / "whatsapp-archive.sqlite", archive_dir / "chat-merges.json", media_root]
+            moved_old: list[tuple[Path, Path]] = []
+            installed: list[Path] = []
+            try:
+                for index, target in enumerate(targets):
+                    if target.exists():
+                        old = old_dir / str(index)
+                        target.replace(old)
+                        moved_old.append((old, target))
+                for relative, target in ((REQUIRED_DB, targets[0]), ("Archive/chat-merges.json", targets[1])):
+                    staged = stage / relative
+                    if staged.exists():
+                        staged.replace(target)
+                        installed.append(target)
+                if staged_media.exists():
+                    staged_media.replace(media_root)
+                    installed.append(media_root)
+                os.chmod(archive_dir, 0o700)
+                os.chmod(media_root, 0o700) if media_root.exists() else None
+            except Exception:
+                for target in reversed(installed):
+                    if target.is_dir():
+                        shutil.rmtree(target, ignore_errors=True)
+                    else:
+                        target.unlink(missing_ok=True)
+                for old, target in reversed(moved_old):
+                    old.replace(target)
+                raise
+    print(f"Archiv wiederhergestellt aus: {source}")
+    print("Datenbank, Medien und Chat-Zusammenführungen wurden geprüft und übernommen.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as error:
+        print(f"Wiederherstellung fehlgeschlagen: {type(error).__name__}: {error}", file=sys.stderr)
+        raise SystemExit(1)

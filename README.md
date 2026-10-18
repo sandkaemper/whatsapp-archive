@@ -12,6 +12,7 @@ WhatsAppArchive ist eine lokale macOS-App zum Einlesen und Durchsuchen von Whats
 - Bilder im Verlauf als Vorschau anzeigen; Anhänge per Klick mit der zugeordneten macOS-App öffnen.
 - Mehrere Chats zu einer gemeinsamen Ansicht zusammenführen, den sichtbaren Namen auswählen und die Zusammenführung später aufheben. Nachrichten behalten ihre ursprüngliche Chat-Zuordnung.
 - Backup-Passwort im macOS-Schlüsselbund speichern.
+- Vollständige Archiv-Sicherungen als ZIP erstellen und validierte Sicherungen wiederherstellen.
 
 ## Build und Start
 
@@ -37,6 +38,8 @@ swift build -c release
 
 Für verschlüsselte Backups fragt `macos_keychain.py` das Passwort verdeckt ab und speichert es im macOS-Anmeldeschlüsselbund. Bei späteren Importen wird es von dort gelesen; macOS kann dafür eine Schlüsselbundbestätigung anzeigen.
 
+Der Import verarbeitet Nachrichten in wiederholbaren Transaktionen. Schlägt ein späterer Abschnitt fehl, bleiben bereits bestätigte Abschnitte erhalten; ein erneuter Import gleicht Nachrichten anhand stabiler IDs ab und erzeugt keine Duplikate. Die Ergebnisanzeige enthält Importzahlen, Medienstatus und den Fehlertext. Nicht verfügbare Medien werden ausgewiesen und verhindern den Nachrichtenimport nicht.
+
 Der Import benötigt die Python-Umgebung und Skripte im Projektordner, neben der gebauten App. Das Backup muss ein lokales Finder-Backup mit `Manifest.db` und `Manifest.plist` sein. Unverschlüsselte Backups werden von der derzeitigen Importstrecke nicht unterstützt.
 
 ## Lokale Dateien
@@ -49,6 +52,8 @@ Der Import benötigt die Python-Umgebung und Skripte im Projektordner, neben der
 | Medienanhänge | `~/Documents/WhatsAppArchive/Media/` |
 | Backup-Passwort | macOS-Anmeldeschlüsselbund |
 
+Eine ZIP-Sicherung enthält einen konsistenten SQLite-Snapshot, Medien und Chat-Zusammenführungen. Ein Manifest mit SHA-256-Prüfsummen schützt vor beschädigten oder unvollständigen Sicherungen. Die Wiederherstellung validiert Datenbankstruktur und Prüfsummen vor dem Austausch; bei einem Fehler beim Austausch wird der vorherige Archivstand zurückgesetzt. Wiederherstellen ersetzt die aktuelle Archivdatenbank, Medien und Zusammenführungen.
+
 Zusammenführungen liegen getrennt von den importierten Quelldaten und bleiben dadurch bei weiteren Importen erhalten. Das Archiv enthält private Nachrichten und Medien; die Dateien werden lokal mit restriktiven Zugriffsrechten angelegt. Es gibt keine Synchronisierung oder Übertragung durch die App.
 
 ## Technische Komponenten
@@ -58,6 +63,7 @@ Zusammenführungen liegen getrennt von den importierten Quelldaten und bleiben d
 - `extract_chat_database.py`: Entschlüsselung und Extraktion von Chatdatenbank, Kontaktdatenbank und referenzierten Medien aus dem Backup-Manifest.
 - `import_chat_archive.py`: transaktionaler, inkrementeller Import der Nachrichten und Chat-Metadaten in SQLite.
 - `verify_chat_archive.py`: Vergleich der importierten Datenbank mit der extrahierten Quelldatenbank.
+- `backup_archive.py` und `restore_archive.py`: Erstellung und geprüfte Wiederherstellung einer ZIP-Archiv-Sicherung.
 - `macos_keychain.py`: sichere Passwortabfrage und Speicherung im macOS-Schlüsselbund.
 - `scripts/build_app.sh`: Erstellung des macOS-App-Bundles unter `.build/WhatsAppArchive.app`.
 - `scripts/push.sh`: Erhöhung der Patch-Version, Produktionsbuild, Release-Commit und Push des aktuellen Branches.

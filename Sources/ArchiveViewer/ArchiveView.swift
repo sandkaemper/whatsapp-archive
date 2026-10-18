@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import QuickLookThumbnailing
+import UniformTypeIdentifiers
 
 struct ArchiveView: View {
     @StateObject private var model = ArchiveViewModel()
@@ -23,6 +24,17 @@ struct ArchiveView: View {
             Button("OK", role: .cancel) { }
         } message: {
             Text(model.backupImportResult)
+        }
+        .alert("Archivvorgang", isPresented: $model.showArchiveOperationResult) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(model.archiveOperationMessage)
+        }
+        .alert("Archiv wiederherstellen?", isPresented: $model.showRestoreConfirmation) {
+            Button("Abbrechen", role: .cancel) { }
+            Button("Wiederherstellen", role: .destructive) { model.restoreArchiveBackup() }
+        } message: {
+            Text("Die aktuelle Archivdatenbank, Medien und Chat-Zusammenführungen werden durch den Stand der Sicherung ersetzt.")
         }
         .sheet(isPresented: $model.showMergeSheet) {
             if let selectedChat = model.selectedChat {
@@ -51,6 +63,24 @@ struct ArchiveView: View {
         if panel.runModal() == .OK, let url = panel.url {
             model.importBackup(at: url)
         }
+    }
+
+    private func saveArchiveBackup() {
+        let panel = NSSavePanel()
+        panel.title = "Archiv sichern"
+        panel.nameFieldStringValue = "WhatsAppArchive-\(Date.now.formatted(.iso8601.year().month().day())).zip"
+        panel.allowedContentTypes = [.zip]
+        if panel.runModal() == .OK, let url = panel.url { model.createArchiveBackup(at: url) }
+    }
+
+    private func chooseArchiveRestore() {
+        let panel = NSOpenPanel()
+        panel.title = "Archiv-Sicherung auswählen"
+        panel.allowedContentTypes = [.zip]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url { model.requestArchiveRestore(from: url) }
     }
 
     private var sidebar: some View {
@@ -97,6 +127,18 @@ struct ArchiveView: View {
             .help("Ein neues verschlüsseltes iOS-Backup ins lokale Archiv übernehmen")
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
+
+            HStack(spacing: 8) {
+                Button("Archiv sichern", systemImage: "archivebox") { saveArchiveBackup() }
+                    .frame(maxWidth: .infinity)
+                Button("Wiederherstellen", systemImage: "arrow.counterclockwise") { chooseArchiveRestore() }
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(model.isImportingBackup)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
 
             if model.isImportingBackup {
                 HStack(spacing: 8) {
