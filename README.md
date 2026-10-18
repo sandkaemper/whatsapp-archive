@@ -52,7 +52,7 @@ Der Import benötigt die Python-Umgebung und Skripte im Projektordner, neben der
 | Medienanhänge | `~/Documents/WhatsAppArchive/Media/` |
 | Backup-Passwort | macOS-Anmeldeschlüsselbund |
 
-Eine ZIP-Sicherung enthält einen konsistenten SQLite-Snapshot, Medien und Chat-Zusammenführungen. Ein Manifest mit SHA-256-Prüfsummen schützt vor beschädigten oder unvollständigen Sicherungen. Die Wiederherstellung validiert Datenbankstruktur und Prüfsummen vor dem Austausch; bei einem Fehler beim Austausch wird der vorherige Archivstand zurückgesetzt. Wiederherstellen ersetzt die aktuelle Archivdatenbank, Medien und Zusammenführungen.
+Eine ZIP-Sicherung enthält einen konsistenten SQLite-Snapshot, Medien und Chat-Zusammenführungen. Während Sicherung und Wiederherstellung zeigt die App Prozentfortschritt und den aktuellen Arbeitsschritt an. Ein Manifest mit SHA-256-Prüfsummen schützt vor beschädigten oder unvollständigen Sicherungen. Die Wiederherstellung validiert Datenbankstruktur und Prüfsummen vor dem Austausch; bei einem Fehler beim Austausch wird der vorherige Archivstand zurückgesetzt. Wiederherstellen ersetzt die aktuelle Archivdatenbank, Medien und Zusammenführungen.
 
 Zusammenführungen liegen getrennt von den importierten Quelldaten und bleiben dadurch bei weiteren Importen erhalten. Das Archiv enthält private Nachrichten und Medien; die Dateien werden lokal mit restriktiven Zugriffsrechten angelegt. Es gibt keine Synchronisierung oder Übertragung durch die App.
 

@@ -140,7 +140,23 @@ struct ArchiveView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
 
-            if model.isImportingBackup {
+            if model.isPerformingArchiveOperation {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(model.backupImportStatus).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text("\(Int(model.archiveOperationProgress * 100)) %")
+                            .monospacedDigit()
+                    }
+                    .font(.caption)
+                    ProgressView(value: model.archiveOperationProgress)
+                        .tint(.green)
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+            }
+
+            if model.isImportingBackup && !model.isPerformingArchiveOperation {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(model.backupImportStatus).font(.caption).lineLimit(2)

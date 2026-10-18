@@ -19,6 +19,10 @@ ALLOWED_PREFIXES = ("Archive/", "Media/")
 REQUIRED_DB = "Archive/whatsapp-archive.sqlite"
 
 
+def progress(percent: int, message: str) -> None:
+    print(f"PROGRESS:{percent}:{message}", flush=True)
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit("Aufruf: restore_archive.py SICHERUNG.zip")
@@ -35,7 +39,8 @@ def main() -> int:
         payload = set(manifest["sha256"])
         if payload != set(names) - {"manifest.json"}:
             raise ValueError("Dateiliste in der Sicherung stimmt nicht mit dem Manifest überein.")
-        for name in payload:
+        total = max(len(payload), 1)
+        for index, name in enumerate(sorted(payload), start=1):
             relative = PurePosixPath(name)
             if relative.is_absolute() or ".." in relative.parts or not name.startswith(ALLOWED_PREFIXES):
                 raise ValueError(f"Ungültiger Sicherungspfad: {name}")
@@ -46,14 +51,16 @@ def main() -> int:
             digest = digest_builder.hexdigest()
             if digest != manifest["sha256"][name]:
                 raise ValueError(f"Prüfsumme stimmt nicht: {name}")
+            progress(int(index / total * 45), f"Sicherung wird geprüft ({index}/{total})")
         with tempfile.TemporaryDirectory(prefix="whatsapp-archive-restore-") as temp:
             stage = Path(temp) / "stage"
-            for name in payload:
+            for index, name in enumerate(sorted(payload), start=1):
                 destination = stage / name
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(name) as item, destination.open("wb") as output:
                     shutil.copyfileobj(item, output, length=1024 * 1024)
                 os.chmod(destination, 0o600)
+                progress(45 + int(index / total * 45), f"Dateien werden entpackt ({index}/{total})")
             database_path = stage / REQUIRED_DB
             with sqlite3.connect(database_path) as database:
                 if database.execute("PRAGMA quick_check").fetchone()[0] != "ok":
@@ -61,6 +68,9 @@ def main() -> int:
                 required_tables = {row[0] for row in database.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if not {"chats", "messages", "media_references"}.issubset(required_tables):
                     raise ValueError("Die Datenbank hat nicht das erwartete WhatsAppArchive-Schema.")
+                database.execute("PRAGMA journal_mode = DELETE")
+                if database.execute("PRAGMA journal_mode").fetchone()[0].lower() != "delete":
+                    raise ValueError("Die Archivdatenbank konnte nicht in ein eigenständiges SQLite-Format umgewandelt werden.")
             ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
             archive_dir = ROOT / "Archive"
             archive_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -72,6 +82,7 @@ def main() -> int:
             moved_old: list[tuple[Path, Path]] = []
             installed: list[Path] = []
             try:
+                progress(95, "Archivdateien werden übernommen")
                 for index, target in enumerate(targets):
                     if target.exists():
                         old = old_dir / str(index)
@@ -96,6 +107,7 @@ def main() -> int:
                 for old, target in reversed(moved_old):
                     old.replace(target)
                 raise
+    progress(100, "Wiederherstellung abgeschlossen")
     print(f"Archiv wiederhergestellt aus: {source}")
     print("Datenbank, Medien und Chat-Zusammenführungen wurden geprüft und übernommen.")
     return 0

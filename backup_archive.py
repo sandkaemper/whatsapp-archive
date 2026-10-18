@@ -24,6 +24,10 @@ def file_hash(path: Path) -> str:
     return digest.hexdigest()
 
 
+def progress(percent: int, message: str) -> None:
+    print(f"PROGRESS:{percent}:{message}", flush=True)
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit("Aufruf: backup_archive.py ZIEL.zip")
@@ -33,8 +37,12 @@ def main() -> int:
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="whatsapp-archive-backup-") as temp:
         snapshot = Path(temp) / "whatsapp-archive.sqlite"
+        progress(5, "Datenbank-Snapshot wird erstellt")
         with sqlite3.connect(DB) as source, sqlite3.connect(snapshot) as destination:
             source.backup(destination)
+            # The viewer opens archives read-only. A standalone DELETE-journal
+            # snapshot does not need adjacent WAL/SHM files to be readable.
+            destination.execute("PRAGMA journal_mode = DELETE")
             if destination.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise RuntimeError("Die Archivdatenbank besteht die Integritätsprüfung nicht.")
         files = {"Archive/whatsapp-archive.sqlite": snapshot}
@@ -45,16 +53,22 @@ def main() -> int:
             for item in media_root.rglob("*"):
                 if item.is_file() and not item.is_symlink():
                     files[item.relative_to(ROOT).as_posix()] = item
-        manifest = {name: file_hash(path) for name, path in files.items()}
+        manifest = {}
+        total = max(len(files), 1)
+        for index, (name, path) in enumerate(files.items(), start=1):
+            manifest[name] = file_hash(path)
+            progress(10 + int(index / total * 25), f"Dateien werden vorbereitet ({index}/{total})")
         temporary_target = target.with_name(target.name + ".tmp")
         try:
             with zipfile.ZipFile(temporary_target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-                for name, path in files.items():
+                for index, (name, path) in enumerate(files.items(), start=1):
                     archive.write(path, name)
+                    progress(35 + int(index / total * 64), f"Sicherung wird gepackt ({index}/{total})")
                 archive.writestr("manifest.json", json.dumps({"format": 1, "sha256": manifest}, indent=2))
             temporary_target.replace(target)
         finally:
             temporary_target.unlink(missing_ok=True)
+    progress(100, "Sicherung abgeschlossen")
     print(f"Sicherung erstellt: {target} ({len(files):,} Dateien)")
     return 0
 

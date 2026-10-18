@@ -31,6 +31,8 @@ final class ArchiveViewModel: ObservableObject {
     @Published var showBackupImportResult = false
     @Published var showMergeSheet = false
     @Published var showRestoreConfirmation = false
+    @Published private(set) var isPerformingArchiveOperation = false
+    @Published private(set) var archiveOperationProgress = 0.0
     @Published var archiveOperationMessage = ""
     @Published var showArchiveOperationResult = false
     private var pendingRestoreURL: URL?
@@ -129,7 +131,15 @@ final class ArchiveViewModel: ObservableObject {
     }
 
     func createArchiveBackup(at destination: URL) {
-        runArchiveOperation(script: "backup_archive.py", arguments: [destination.path], success: "Archiv einschließlich Medien und Chat-Zusammenführungen wurde gesichert.")
+        let temporaryURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("WhatsAppArchive-\(UUID().uuidString).zip")
+        runArchiveOperation(
+            script: "backup_archive.py",
+            arguments: [temporaryURL.path],
+            success: "Archiv einschließlich Medien und Chat-Zusammenführungen wurde gesichert.",
+            copyResultTo: destination,
+            removeTemporaryResult: temporaryURL
+        )
     }
 
     func requestArchiveRestore(from source: URL) {
@@ -143,9 +153,17 @@ final class ArchiveViewModel: ObservableObject {
         runArchiveOperation(script: "restore_archive.py", arguments: [source.path], success: "Archiv wurde wiederhergestellt.")
     }
 
-    private func runArchiveOperation(script: String, arguments: [String], success: String) {
+    private func runArchiveOperation(
+        script: String,
+        arguments: [String],
+        success: String,
+        copyResultTo destination: URL? = nil,
+        removeTemporaryResult temporaryURL: URL? = nil
+    ) {
         guard !isImportingBackup else { return }
         isImportingBackup = true
+        isPerformingArchiveOperation = true
+        archiveOperationProgress = 0
         backupImportStatus = script == "backup_archive.py" ? "Archiv wird gesichert …" : "Archiv wird wiederhergestellt …"
         Task {
             do {
@@ -155,7 +173,29 @@ final class ArchiveViewModel: ObservableObject {
                 guard FileManager.default.isExecutableFile(atPath: pythonURL.path), FileManager.default.fileExists(atPath: scriptURL.path) else {
                     throw BackupImportError("Python-Umgebung oder Archivskript fehlt im Projektordner.")
                 }
-                _ = try await Self.runPython(pythonURL, scriptURL: scriptURL, arguments: arguments)
+                _ = try await Self.runPython(
+                    pythonURL,
+                    scriptURL: scriptURL,
+                    arguments: arguments,
+                    progress: { [self] status in
+                        let parts = status.split(separator: ":", maxSplits: 1)
+                        if parts.count == 2, let percent = Double(parts[0]) {
+                            archiveOperationProgress = min(max(percent / 100, 0), 1)
+                            backupImportStatus = String(parts[1])
+                        } else {
+                            backupImportStatus = status
+                        }
+                    }
+                )
+                if let destination, let temporaryURL {
+                    let hasScope = destination.startAccessingSecurityScopedResource()
+                    defer { if hasScope { destination.stopAccessingSecurityScopedResource() } }
+                    if FileManager.default.fileExists(atPath: destination.path) {
+                        try FileManager.default.removeItem(at: destination)
+                    }
+                    try FileManager.default.copyItem(at: temporaryURL, to: destination)
+                    try? FileManager.default.removeItem(at: temporaryURL)
+                }
                 if script == "restore_archive.py" {
                     didStartChatLoad = false
                     selectedChat = nil
@@ -166,7 +206,9 @@ final class ArchiveViewModel: ObservableObject {
             } catch {
                 archiveOperationMessage = "Archivvorgang fehlgeschlagen.\n\n\(error.localizedDescription)"
             }
+            if let temporaryURL { try? FileManager.default.removeItem(at: temporaryURL) }
             isImportingBackup = false
+            isPerformingArchiveOperation = false
             backupImportStatus = ""
             showArchiveOperationResult = true
         }
