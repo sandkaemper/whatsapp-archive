@@ -1,87 +1,74 @@
-# WhatsAppArchive – Backup-Scanner-Prototyp
+# WhatsAppArchive
 
-## macOS-App starten
+WhatsAppArchive ist eine lokale macOS-App zum Einlesen und Durchsuchen von WhatsApp-Nachrichten aus einem iOS-Finder-Backup. Das Archiv wird auf dem Mac gespeichert; die App verändert weder das Backup noch WhatsApp auf dem iPhone.
 
-Die erste SwiftUI-Leseoberfläche ist ein lokales, schreibgeschütztes Archivfenster mit Chatliste, Verlauf und Nachrichtensuche. Sie erwartet das Archiv unter `~/Documents/WhatsAppArchive/Archive/whatsapp-archive.sqlite`.
+## Funktionen
+
+- Verschlüsselte lokale iOS-Backups auswählen und mit dem Backup-Passwort entschlüsseln.
+- Chats, Nachrichten, Kontakte und verfügbare Medienanhänge inkrementell in ein lokales Archiv übernehmen.
+- Chats nach Namen durchsuchen und Nachrichten global per Volltextsuche finden.
+- Einzelne Chats chronologisch lesen; Systemereignisse vom Typ 6 werden ausgeblendet. Gruppenereignisse vom Typ 10 werden verständlich bezeichnet.
+- Nachrichten auf einen Datumsbereich begrenzen und Suchtreffer an der passenden Stelle im Verlauf öffnen.
+- Bilder im Verlauf als Vorschau anzeigen; Anhänge per Klick mit der zugeordneten macOS-App öffnen.
+- Mehrere Chats zu einer gemeinsamen Ansicht zusammenführen, den sichtbaren Namen auswählen und die Zusammenführung später aufheben. Nachrichten behalten ihre ursprüngliche Chat-Zuordnung.
+- Backup-Passwort im macOS-Schlüsselbund speichern.
+
+## Build und Start
+
+Voraussetzungen: macOS 14 oder neuer und Xcode Command Line Tools. Für den Backup-Import wird zusätzlich Python 3 mit `iphone-backup-decrypt==0.11.2` benötigt.
 
 ```sh
 ./scripts/build_app.sh
 open .build/WhatsAppArchive.app
 ```
 
-Die App benötigt macOS 14 oder neuer. Verfügbare Anhänge werden beim Einlesen eines Backups ebenfalls entschlüsselt und lokal gespeichert. In einer Nachricht lassen sie sich per Klick in der macOS-Vorschau öffnen.
-
-Chats lassen sich über das Aktionsmenü im geöffneten Chat zusammenführen. Wähle einen weiteren Chat und einen gemeinsamen Anzeigenamen. Die Zuordnung wird unter `~/Documents/WhatsAppArchive/Archive/chat-merges.json` gespeichert, bleibt bei weiteren Backup-Importen erhalten und kann über dasselbe Aktionsmenü wieder aufgehoben werden. Die Nachrichten bleiben ihren ursprünglichen Chats zugeordnet und werden in der gemeinsamen Ansicht chronologisch sortiert.
-
-Über **Backup einlesen** unter dem Suchfeld in der linken Seitenleiste kann ein neues Finder-Backup ausgewählt werden. Die App entschlüsselt daraus die WhatsApp-Chatdatenbank und Kontakte, importiert sie inkrementell ins lokale Archiv und aktualisiert danach die Chatliste. Beim ersten Lauf wird das Backup-Passwort verdeckt abgefragt und im macOS-Schlüsselbund gespeichert. Dafür müssen die Projektdateien einschließlich `.venv` auf dem Mac vorhanden sein; ein verschlüsseltes Backup wird benötigt.
-
-### Version beim Push erhöhen
-
-Für einen Push mit automatischer Patch-Versionserhöhung den Wrapper verwenden:
+Das Swift-Paket kann außerdem mit Swift Package Manager gebaut werden:
 
 ```sh
-./scripts/push.sh
+swift build -c release
 ```
 
-Das Skript erhöht die letzte Versionsstelle, baut die App, erstellt einen Versions-Commit und pusht den Branch. Bei einem fehlgeschlagenen Push kann es denselben Versions-Commit erneut übertragen, ohne die Version nochmals zu erhöhen.
+## Datenfluss beim Backup-Import
 
-Ein kleiner, nur lesender Swift-Prototyp zur ersten Bestandsaufnahme eines lokalen iOS-Backups. Er liest Dateimetadaten (Pfade und Größen), öffnet keine Nachrichteninhalte und schreibt nichts in das Backup.
+1. In der Seitenleiste **Backup einlesen** wählen und den Finder-Backup-Ordner angeben.
+2. `extract_chat_database.py` liest das Manifest des Backups, entschlüsselt `ChatStorage.sqlite` und – falls vorhanden – `ContactsV2.sqlite` aus der WhatsApp-Shared-Domain und extrahiert referenzierte Medien.
+3. `import_chat_archive.py` übernimmt Chats und Nachrichten in die lokale Archivdatenbank. Bereits bekannte Nachrichten werden anhand ihrer stabilen IDs aktualisiert oder übersprungen.
+4. Die App lädt die Chatliste erneut und zeigt den aktualisierten Archivstand.
 
-## Ausführen
+Für verschlüsselte Backups fragt `macos_keychain.py` das Passwort verdeckt ab und speichert es im macOS-Anmeldeschlüsselbund. Bei späteren Importen wird es von dort gelesen; macOS kann dafür eine Schlüsselbundbestätigung anzeigen.
+
+Der Import benötigt die Python-Umgebung und Skripte im Projektordner, neben der gebauten App. Das Backup muss ein lokales Finder-Backup mit `Manifest.db` und `Manifest.plist` sein. Unverschlüsselte Backups werden von der derzeitigen Importstrecke nicht unterstützt.
+
+## Lokale Dateien
+
+| Inhalt | Speicherort |
+| --- | --- |
+| Archivdatenbank | `~/Documents/WhatsAppArchive/Archive/whatsapp-archive.sqlite` |
+| Zusammenführungen | `~/Documents/WhatsAppArchive/Archive/chat-merges.json` |
+| Temporär extrahierte Chat- und Kontaktdatenbanken | `~/Documents/WhatsAppArchive/Imports/` |
+| Medienanhänge | `~/Documents/WhatsAppArchive/Media/` |
+| Backup-Passwort | macOS-Anmeldeschlüsselbund |
+
+Zusammenführungen liegen getrennt von den importierten Quelldaten und bleiben dadurch bei weiteren Importen erhalten. Das Archiv enthält private Nachrichten und Medien; die Dateien werden lokal mit restriktiven Zugriffsrechten angelegt. Es gibt keine Synchronisierung oder Übertragung durch die App.
+
+## Technische Komponenten
+
+- `Sources/ArchiveViewer/`: SwiftUI-App, Ansichtsmodell und lesender SQLite-Zugriff (`CSQLite`). Nachrichten werden aus dem Archiv geladen; die Chat-Zusammenführungen werden separat als JSON gespeichert.
+- `Sources/BackupScanner/`: Kommandozeilen-Scanner für grundlegende Backup-Metadaten.
+- `extract_chat_database.py`: Entschlüsselung und Extraktion von Chatdatenbank, Kontaktdatenbank und referenzierten Medien aus dem Backup-Manifest.
+- `import_chat_archive.py`: transaktionaler, inkrementeller Import der Nachrichten und Chat-Metadaten in SQLite.
+- `verify_chat_archive.py`: Vergleich der importierten Datenbank mit der extrahierten Quelldatenbank.
+- `macos_keychain.py`: sichere Passwortabfrage und Speicherung im macOS-Schlüsselbund.
+- `scripts/build_app.sh`: Erstellung des macOS-App-Bundles unter `.build/WhatsAppArchive.app`.
+- `scripts/push.sh`: Erhöhung der Patch-Version, Produktionsbuild, Release-Commit und Push des aktuellen Branches.
+
+Die Swift-App setzt macOS 14 voraus und verwendet SwiftUI, AppKit sowie SQLite. Der Python-Importer benötigt `iphone-backup-decrypt==0.11.2` und die im Projekt definierte Python-Umgebung.
+
+## Importumgebung einrichten
+
+Die App erwartet die virtuelle Umgebung `.venv` und die Importskripte neben dem App-Bundle im Projektordner. Für eine erstmalige Einrichtung:
 
 ```sh
-cd WhatsAppArchive
-swift run wa-backup-scan "/Pfad/zum/iOS-Backup"
+python3 -m venv .venv
+.venv/bin/pip install "iphone-backup-decrypt==0.11.2"
 ```
-
-Ein Finder-Backup liegt üblicherweise in `~/Library/Application Support/MobileSync/Backup/`. Bei einem Sandbox-App-Projekt sollte später ein vom Nutzer ausgewählter Backup-Ordner über `NSOpenPanel` geöffnet und der Zugriff mit Security-Scoped Bookmarks fortgesetzt werden.
-
-### Verschlüsseltes Manifest prüfen
-
-Für den Manifest-Check ist eine lokale Python-Umgebung mit einer festgelegten, gepatchten Version der Backup-Bibliothek eingerichtet. Das Passwort wird in einem nativen macOS-Dialog verdeckt eingegeben; der Check gibt WhatsApp-Domains und Dateipfade aus, aber extrahiert keine Nachrichten oder Medien.
-
-```sh
-cd WhatsAppArchive
-.venv/bin/python scan_encrypted_manifest.py "/Pfad/zum/iOS-Backup"
-```
-
-Die Version `iphone-backup-decrypt==0.11.2` ist festgesetzt. Versionen unter 0.10.0 haben eine veröffentlichte Sicherheitslücke bei der Verarbeitung speziell präparierter Backups; nutze für fremde oder nicht vertrauenswürdige Backups keine ältere Version.
-
-Das Backup-Passwort wird bei der ersten Verwendung verdeckt abgefragt und im macOS-Anmeldeschlüsselbund gespeichert. Die Skripte lesen es für spätere Läufe von dort. Der Schlüsselbund kann bei Bedarf eine macOS-Bestätigung anzeigen. Das Passwort wird nicht in Projektdateien oder Kommandozeilenargumente geschrieben.
-
-### Nur die Chatdatenbank extrahieren
-
-```sh
-.venv/bin/python extract_chat_database.py "/Pfad/zum/iOS-Backup"
-```
-
-Das Skript verlangt genau einen `ChatStorage.sqlite`-Eintrag in der WhatsApp-Shared-Domain und schreibt die Datenbank nach `~/Documents/WhatsAppArchive/Imports/`. Zusätzlich extrahiert es `ContactsV2.sqlite`, damit Gruppenmitglieder, soweit sie im Backup zuordenbar sind, mit lesbaren Namen angezeigt werden. Die in Nachrichten referenzierten Medien werden nach `~/Documents/WhatsAppArchive/Media/` kopiert. Bereits vorhandene Dateien werden anhand des Backup-Änderungsdatums übersprungen. Datenbank und Medienordner bleiben lokal und erhalten restriktive Dateirechte. Eine SQLite-Integritätsprüfung gibt nur Status und Tabellenanzahl aus, keine Nachrichtentexte.
-
-### Chatdaten lokal in ein Archiv importieren
-
-```sh
-.venv/bin/python import_chat_archive.py
-```
-
-Der Import speichert Chats, Nachrichten und Medienverweise in `~/Documents/WhatsAppArchive/Archive/whatsapp-archive.sqlite`. Er verwendet Nachrichten-Stanza-IDs als stabile Schlüssel, aktualisiert geänderte Nachrichten und ignoriert eine bereits importierte identische Quelldatenbank. Die Quelldatenbank wird unverändert und schreibgeschützt gelesen. Der Archivordner ist lokal; die SQLite-Datei wird mit Dateirechten `0600` angelegt.
-
-### Import mit der Quelldatenbank vergleichen
-
-```sh
-.venv/bin/python verify_chat_archive.py
-```
-
-Der Check vergleicht Zeilenzahlen und Hashwerte der importierten Nachrichtenfelder und liest den Dateigrößen-Eintrag aus dem verschlüsselten Backup-Manifest. Er gibt keine Nachrichteninhalte aus.
-
-## Was der Scan aussagt
-
-Der Report zählt Dateien und meldet offensichtliche Kandidaten anhand von Namen und Pfaden. iOS-Backups können Nutzdateien unter Hash-Namen speichern; „keine WhatsApp-Kandidaten“ bedeutet daher nicht, dass kein WhatsApp-Inhalt enthalten ist. Für die nächste Machbarkeitsstufe müssen `Manifest.db` beziehungsweise `Manifest.plist` und Backup-Metadaten ausgewertet und die App-Domain von WhatsApp identifiziert werden. Nachrichten werden erst in einem separaten, expliziten Import-Schritt gelesen.
-
-## Nächste technische Schritte
-
-1. Auf einem eigenen Testgerät ein lokales Finder-Backup erstellen und festhalten, ob es verschlüsselt ist.
-2. Manifeststruktur und App-Domain bestimmen; dieser Check entschlüsselt nur das Manifest temporär und übernimmt keine Daten in ein Archiv.
-3. Einen Manifest-Reader ergänzen, der WhatsApp-Dateieinträge mit Backup-Dateien verknüpft.
-4. Erst nach verifizierter Struktur einen Parser und einen separaten, transaktionalen Import in ein lokales Archiv implementieren.
-
-Der Prototyp unterstützt noch keine Entschlüsselung, Nachrichtenextraktion, Medienwiederherstellung oder inkrementelle Archivierung.
