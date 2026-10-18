@@ -213,6 +213,9 @@ def main() -> int:
         )
         if prior_run and current_counts == (expected_chats, expected_messages):
             archive_db.execute("BEGIN IMMEDIATE")
+            archive_db.execute(
+                "DELETE FROM media_references WHERE local_path IS NULL OR trim(local_path) = ''"
+            )
             archive_db.executemany(
                 "UPDATE chats SET title = ?, session_type = ?, last_imported_at = ? WHERE id = ?",
                 [(title, session_type, datetime.now(timezone.utc).isoformat(timespec="seconds"), chat_id)
@@ -255,6 +258,9 @@ def main() -> int:
             "ORDER BY m.Z_PK"
         )
         archive_db.execute("BEGIN IMMEDIATE")
+        archive_db.execute(
+            "DELETE FROM media_references WHERE local_path IS NULL OR trim(local_path) = ''"
+        )
         # Include chats with no message rows as well as active conversations.
         for chat_id, jid, title, session_type in chat_ids.values():
             archive_db.execute(
@@ -302,13 +308,14 @@ def main() -> int:
             )
             if media_id is not None and int(media_id) in media_by_id:
                 media_path, media_size, media_title = media_by_id[int(media_id)]
-                archive_db.execute(
-                    "INSERT INTO media_references(message_id,source_media_row_id,local_path,file_size,title) "
-                    "VALUES(?,?,?,?,?) ON CONFLICT(message_id,source_media_row_id) DO UPDATE SET "
-                    "local_path=excluded.local_path,file_size=excluded.file_size,title=excluded.title",
-                    (msg_id, int(media_id), media_path, media_size, media_title),
-                )
-                media_done += 1
+                if media_path:
+                    archive_db.execute(
+                        "INSERT INTO media_references(message_id,source_media_row_id,local_path,file_size,title) "
+                        "VALUES(?,?,?,?,?) ON CONFLICT(message_id,source_media_row_id) DO UPDATE SET "
+                        "local_path=excluded.local_path,file_size=excluded.file_size,title=excluded.title",
+                        (msg_id, int(media_id), media_path, media_size, media_title),
+                    )
+                    media_done += 1
             messages_done += 1
             if messages_done % BATCH_SIZE == 0:
                 archive_db.commit()

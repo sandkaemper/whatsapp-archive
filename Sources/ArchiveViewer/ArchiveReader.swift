@@ -192,7 +192,8 @@ final class ArchiveReader {
         let mediaStatement = try prepare(
             database,
             "SELECT message_id,source_media_row_id,local_path,file_size,title " +
-                "FROM media_references WHERE message_id IN (\(placeholders)) ORDER BY source_media_row_id"
+                "FROM media_references WHERE message_id IN (\(placeholders)) " +
+                "AND local_path IS NOT NULL AND trim(local_path) != '' ORDER BY source_media_row_id"
         )
         defer { sqlite3_finalize(mediaStatement) }
         for (offset, message) in messages.enumerated() {
