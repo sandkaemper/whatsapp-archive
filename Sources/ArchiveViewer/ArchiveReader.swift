@@ -28,6 +28,7 @@ final class ArchiveReader {
                 SELECT c.id, c.title, c.jid, c.session_type, COUNT(m.id), MAX(m.sent_at)
                 FROM chats AS c
                 LEFT JOIN messages AS m ON m.chat_id = c.id
+                    AND m.message_type != 6
                 GROUP BY c.id
                 ORDER BY MAX(m.sent_at) DESC, c.title COLLATE NOCASE
                 """
@@ -41,7 +42,8 @@ final class ArchiveReader {
                         jid: Self.string(statement, 2) ?? "",
                         sessionType: Self.optionalInt(statement, 3),
                         messageCount: Int(sqlite3_column_int64(statement, 4)),
-                        latestMessageAt: Self.optionalDate(statement, 5)
+                        latestMessageAt: Self.optionalDate(statement, 5),
+                        sourceChatIDs: [Self.string(statement, 0) ?? ""]
                     ))
                 }
                 return chats
@@ -51,30 +53,39 @@ final class ArchiveReader {
     }
 
     func loadMessages(
-        chatID: String,
+        chatIDs: [String],
+        dateRange: MessageDateRange? = nil,
         before cursor: MessageCursor? = nil,
         aroundMessageID: String? = nil,
         completion: @escaping (Result<[ArchivedMessage], Error>) -> Void
     ) {
         queue.async { [databaseURL] in
             let result = Self.withDatabase(databaseURL) { database in
+                guard !chatIDs.isEmpty else { return [ArchivedMessage]() }
+                let chatPlaceholders = Array(repeating: "?", count: chatIDs.count).joined(separator: ",")
+                let chatBindings = chatIDs.map(Binding.text)
                 if let aroundMessageID,
-                   let anchorDate = try Self.messageDate(database, id: aroundMessageID, chatID: chatID) {
+                   let anchorDate = try Self.messageDate(database, id: aroundMessageID) {
                     let older = try Self.readMessages(
                         database,
-                        sql: Self.messageSelect + " WHERE m.chat_id=? AND (m.sent_at < ? OR (m.sent_at = ? AND m.id <= ?)) ORDER BY m.sent_at DESC, m.id DESC LIMIT 100",
-                        bindings: [.text(chatID), .double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
+                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND (m.sent_at < ? OR (m.sent_at = ? AND m.id <= ?)) ORDER BY m.sent_at DESC, m.id DESC LIMIT 100",
+                        bindings: chatBindings + [.double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
                     ).reversed()
                     let newer = try Self.readMessages(
                         database,
-                        sql: Self.messageSelect + " WHERE m.chat_id=? AND (m.sent_at > ? OR (m.sent_at = ? AND m.id > ?)) ORDER BY m.sent_at ASC, m.id ASC LIMIT 100",
-                        bindings: [.text(chatID), .double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
+                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND (m.sent_at > ? OR (m.sent_at = ? AND m.id > ?)) ORDER BY m.sent_at ASC, m.id ASC LIMIT 100",
+                        bindings: chatBindings + [.double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
                     )
                     return Array(older) + newer
                 }
 
-                var sql = Self.messageSelect + " WHERE m.chat_id=?"
-                var bindings: [Binding] = [.text(chatID)]
+                var sql = Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders))"
+                var bindings: [Binding] = chatBindings
+                sql += " AND m.message_type != 6"
+                if let dateRange {
+                    sql += " AND m.sent_at >= ? AND m.sent_at < ?"
+                    bindings += [.double(dateRange.start.timeIntervalSince1970), .double(dateRange.endExclusive.timeIntervalSince1970)]
+                }
                 if let cursor {
                     sql += " AND (m.sent_at < ? OR (m.sent_at = ? AND m.id < ?))"
                     bindings += [.double(cursor.date.timeIntervalSince1970), .double(cursor.date.timeIntervalSince1970), .text(cursor.id)]
@@ -93,8 +104,9 @@ final class ArchiveReader {
                 SELECT m.id, c.id, c.title, m.sent_at, m.text
                 FROM messages AS m
                 JOIN chats AS c ON c.id = m.chat_id
-                WHERE instr(lower(COALESCE(m.text, '')), lower(?)) > 0
-                   OR instr(lower(c.title), lower(?)) > 0
+                WHERE (instr(lower(COALESCE(m.text, '')), lower(?)) > 0
+                   OR instr(lower(c.title), lower(?)) > 0)
+                  AND m.message_type != 6
                 ORDER BY m.sent_at DESC, m.id DESC
                 LIMIT 100
                 """
@@ -116,10 +128,6 @@ final class ArchiveReader {
             }
             DispatchQueue.main.async { completion(result) }
         }
-    }
-
-    func loadOlderMessages(chatID: String, before cursor: MessageCursor, completion: @escaping (Result<[ArchivedMessage], Error>) -> Void) {
-        loadMessages(chatID: chatID, before: cursor, completion: completion)
     }
 
     private static let messageSelect = """
@@ -225,11 +233,10 @@ final class ArchiveReader {
         }
     }
 
-    private static func messageDate(_ database: OpaquePointer, id: String, chatID: String) throws -> Date? {
-        let statement = try prepare(database, "SELECT sent_at FROM messages WHERE id=? AND chat_id=? LIMIT 1")
+    private static func messageDate(_ database: OpaquePointer, id: String) throws -> Date? {
+        let statement = try prepare(database, "SELECT sent_at FROM messages WHERE id=? LIMIT 1")
         defer { sqlite3_finalize(statement) }
         bind(.text(id), to: statement, at: 1)
-        bind(.text(chatID), to: statement, at: 2)
         guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
         return optionalDate(statement, 0)
     }

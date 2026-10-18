@@ -7,6 +7,7 @@ struct ChatSummary: Identifiable, Hashable {
     let sessionType: Int?
     let messageCount: Int
     let latestMessageAt: Date?
+    let sourceChatIDs: [String]
 }
 
 struct ArchivedMessage: Identifiable, Hashable {
@@ -43,6 +44,13 @@ struct ArchivedMedia: Identifiable, Hashable {
         fileURL?.lastPathComponent ?? title ?? "Anhang"
     }
 
+    var isImage: Bool {
+        switch fileURL?.pathExtension.lowercased() {
+        case "jpg", "jpeg", "png", "gif", "webp", "heic", "tif", "tiff": true
+        default: false
+        }
+    }
+
     var systemImage: String {
         switch fileURL?.pathExtension.lowercased() {
         case "jpg", "jpeg", "png", "gif", "webp", "heic", "tif", "tiff": "photo"
@@ -65,4 +73,9 @@ struct MessageSearchResult: Identifiable, Hashable {
 struct MessageCursor: Hashable {
     let date: Date
     let id: String
+}
+
+struct MessageDateRange: Hashable {
+    let start: Date
+    let endExclusive: Date
 }

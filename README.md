@@ -11,6 +11,8 @@ open .build/WhatsAppArchive.app
 
 Die App benötigt macOS 14 oder neuer. Verfügbare Anhänge werden beim Einlesen eines Backups ebenfalls entschlüsselt und lokal gespeichert. In einer Nachricht lassen sie sich per Klick in der macOS-Vorschau öffnen.
 
+Chats lassen sich über das Aktionsmenü im geöffneten Chat zusammenführen. Wähle einen weiteren Chat und einen gemeinsamen Anzeigenamen. Die Zuordnung wird unter `~/Documents/WhatsAppArchive/Archive/chat-merges.json` gespeichert, bleibt bei weiteren Backup-Importen erhalten und kann über dasselbe Aktionsmenü wieder aufgehoben werden. Die Nachrichten bleiben ihren ursprünglichen Chats zugeordnet und werden in der gemeinsamen Ansicht chronologisch sortiert.
+
 Über **Backup einlesen** unter dem Suchfeld in der linken Seitenleiste kann ein neues Finder-Backup ausgewählt werden. Die App entschlüsselt daraus die WhatsApp-Chatdatenbank und Kontakte, importiert sie inkrementell ins lokale Archiv und aktualisiert danach die Chatliste. Beim ersten Lauf wird das Backup-Passwort verdeckt abgefragt und im macOS-Schlüsselbund gespeichert. Dafür müssen die Projektdateien einschließlich `.venv` auf dem Mac vorhanden sein; ein verschlüsseltes Backup wird benötigt.
 
 ### Version beim Push erhöhen

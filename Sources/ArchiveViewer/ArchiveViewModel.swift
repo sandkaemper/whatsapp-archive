@@ -1,6 +1,16 @@
 import Foundation
 import AppKit
 
+private struct SavedChatMerge: Codable {
+    let id: String
+    let title: String
+    let sourceChatIDs: [String]
+}
+
+private struct SavedChatMergeCollection: Codable {
+    var merges: [SavedChatMerge] = []
+}
+
 @MainActor
 final class ArchiveViewModel: ObservableObject {
     @Published var chats: [ChatSummary] = []
@@ -8,6 +18,9 @@ final class ArchiveViewModel: ObservableObject {
     @Published var messages: [ArchivedMessage] = []
     @Published var selectedChat: ChatSummary?
     @Published var searchText = ""
+    @Published var dateFilterStart = Date()
+    @Published var dateFilterEnd = Date()
+    @Published private(set) var isDateFilterActive = false
     @Published var isLoadingChats = false
     @Published var isLoading = false
     @Published var errorMessage: String?
@@ -16,12 +29,16 @@ final class ArchiveViewModel: ObservableObject {
     @Published var backupImportStatus = ""
     @Published var backupImportResult = ""
     @Published var showBackupImportResult = false
+    @Published var showMergeSheet = false
 
     private let reader: ArchiveReader
     private let archiveURL: URL
+    private var sourceChats: [ChatSummary] = []
+    private var savedMerges = SavedChatMergeCollection()
     private var searchTask: Task<Void, Never>?
     private var activeChatLoad = UUID()
     private var didStartChatLoad = false
+    private var currentDateRange: MessageDateRange?
 
     init() {
         archiveURL = FileManager.default.homeDirectoryForCurrentUser
@@ -43,7 +60,9 @@ final class ArchiveViewModel: ObservableObject {
             self.isLoadingChats = false
             switch result {
             case .success(let chats):
-                self.chats = chats
+                self.sourceChats = chats
+                self.savedMerges = self.readSavedMerges()
+                self.chats = Self.applying(self.savedMerges.merges, to: chats)
                 self.errorMessage = chats.isEmpty ? "Das Archiv enthält noch keine Chats oder ist nicht erreichbar." : nil
             case .failure(let error):
                 self.errorMessage = "\(error.localizedDescription)\n\(self.archivePath)\nImportiere zuerst ChatStorage.sqlite mit dem Importskript."
@@ -79,7 +98,9 @@ final class ArchiveViewModel: ObservableObject {
                 )
                 backupImportStatus = "Chats und Kontaktnamen werden ins Archiv übernommen …"
                 _ = try await Self.runPython(pythonURL, scriptURL: importerURL, arguments: [])
-                let refreshedChats = try await refreshChats()
+                let refreshedSourceChats = try await refreshChats()
+                sourceChats = refreshedSourceChats
+                let refreshedChats = Self.applying(savedMerges.merges, to: refreshedSourceChats)
                 chats = refreshedChats
                 if let selectedChat, let refreshed = refreshedChats.first(where: { $0.id == selectedChat.id }) {
                     select(refreshed)
@@ -182,14 +203,129 @@ final class ArchiveViewModel: ObservableObject {
         }
     }
 
-    func select(_ chat: ChatSummary, around messageID: String? = nil) {
+    func select(_ chat: ChatSummary, around messageID: String? = nil, date aroundDate: Date? = nil) {
+        if selectedChat?.id != chat.id || messageID != nil {
+            currentDateRange = nil
+            isDateFilterActive = false
+            let defaultDate = aroundDate ?? chat.latestMessageAt ?? Date()
+            dateFilterStart = defaultDate
+            dateFilterEnd = defaultDate
+        }
         selectedChat = chat
         highlightedMessageID = messageID
+        loadSelectedMessages(around: messageID)
+    }
+
+    func mergeChats(_ first: ChatSummary, with second: ChatSummary, title: String) {
+        let sourceIDs = Array(Set(first.sourceChatIDs + second.sourceChatIDs)).sorted()
+        guard sourceIDs.count > 1 else { return }
+        let previousMerge = savedMerges.merges.first { $0.id == first.id || $0.id == second.id }
+        let merge = SavedChatMerge(
+            id: previousMerge?.id ?? UUID().uuidString,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? first.title : title,
+            sourceChatIDs: sourceIDs
+        )
+        let sourceSet = Set(sourceIDs)
+        savedMerges.merges.removeAll { !Set($0.sourceChatIDs).isDisjoint(with: sourceSet) }
+        savedMerges.merges.append(merge)
+        do {
+            try writeSavedMerges()
+        } catch {
+            errorMessage = "Chat-Zusammenführung konnte nicht gespeichert werden: \(error.localizedDescription)"
+            return
+        }
+        chats = Self.applying(savedMerges.merges, to: sourceChats)
+        showMergeSheet = false
+        if let mergedChat = chats.first(where: { $0.id == merge.id }) { select(mergedChat) }
+    }
+
+    func unmergeChat(_ chat: ChatSummary) {
+        guard chat.sourceChatIDs.count > 1 else { return }
+        savedMerges.merges.removeAll { $0.id == chat.id }
+        do {
+            try writeSavedMerges()
+        } catch {
+            errorMessage = "Zusammenführung konnte nicht aufgehoben werden: \(error.localizedDescription)"
+            return
+        }
+        chats = Self.applying(savedMerges.merges, to: sourceChats)
+        if let originalChat = chats.first(where: { $0.id == chat.sourceChatIDs[0] }) {
+            select(originalChat)
+        }
+    }
+
+    private func readSavedMerges() -> SavedChatMergeCollection {
+        guard let data = try? Data(contentsOf: mergeStoreURL) else { return SavedChatMergeCollection() }
+        return (try? JSONDecoder().decode(SavedChatMergeCollection.self, from: data)) ?? SavedChatMergeCollection()
+    }
+
+    private func writeSavedMerges() throws {
+        let directory = mergeStoreURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(savedMerges)
+        try data.write(to: mergeStoreURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mergeStoreURL.path)
+    }
+
+    private var mergeStoreURL: URL {
+        archiveURL.deletingLastPathComponent().appendingPathComponent("chat-merges.json")
+    }
+
+    private static func applying(_ merges: [SavedChatMerge], to sourceChats: [ChatSummary]) -> [ChatSummary] {
+        let chatsByID = Dictionary(uniqueKeysWithValues: sourceChats.map { ($0.id, $0) })
+        var consumedIDs = Set<String>()
+        var result: [ChatSummary] = []
+        for merge in merges {
+            let members = merge.sourceChatIDs.compactMap { chatsByID[$0] }
+            let memberIDs = Set(members.flatMap(\.sourceChatIDs))
+            guard members.count > 1, consumedIDs.isDisjoint(with: memberIDs) else { continue }
+            consumedIDs.formUnion(memberIDs)
+            result.append(ChatSummary(
+                id: merge.id,
+                title: merge.title,
+                jid: members.map(\.jid).joined(separator: ", "),
+                sessionType: members.first?.sessionType,
+                messageCount: members.reduce(0) { $0 + $1.messageCount },
+                latestMessageAt: members.compactMap(\.latestMessageAt).max(),
+                sourceChatIDs: members.flatMap(\.sourceChatIDs)
+            ))
+        }
+        result.append(contentsOf: sourceChats.filter { !consumedIDs.contains($0.id) })
+        return result.sorted {
+            switch ($0.latestMessageAt, $1.latestMessageAt) {
+            case let (left?, right?) where left != right: left > right
+            case (_?, nil): true
+            case (nil, _?): false
+            default: $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        }
+    }
+
+    func applyDateFilter() {
+        guard selectedChat != nil else { return }
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: dateFilterStart)
+        let end = calendar.startOfDay(for: dateFilterEnd)
+        guard end >= start, let endExclusive = calendar.date(byAdding: .day, value: 1, to: end) else { return }
+        currentDateRange = MessageDateRange(start: start, endExclusive: endExclusive)
+        isDateFilterActive = true
+        loadSelectedMessages()
+    }
+
+    func clearDateFilter() {
+        currentDateRange = nil
+        isDateFilterActive = false
+        loadSelectedMessages()
+    }
+
+    private func loadSelectedMessages(around messageID: String? = nil) {
+        guard let selectedChat else { return }
         isLoading = true
+        messages = []
         errorMessage = nil
         activeChatLoad = UUID()
         let requestID = activeChatLoad
-        reader.loadMessages(chatID: chat.id, aroundMessageID: messageID) { [weak self] result in
+        reader.loadMessages(chatIDs: selectedChat.sourceChatIDs, dateRange: currentDateRange, aroundMessageID: messageID) { [weak self] result in
             guard let self, self.activeChatLoad == requestID else { return }
             self.isLoading = false
             switch result {
@@ -202,7 +338,11 @@ final class ArchiveViewModel: ObservableObject {
     func loadOlderMessages() {
         guard let selectedChat, let first = messages.first, let date = first.sentAt else { return }
         isLoading = true
-        reader.loadOlderMessages(chatID: selectedChat.id, before: MessageCursor(date: date, id: first.id)) { [weak self] result in
+        reader.loadMessages(
+            chatIDs: selectedChat.sourceChatIDs,
+            dateRange: currentDateRange,
+            before: MessageCursor(date: date, id: first.id)
+        ) { [weak self] result in
             guard let self else { return }
             self.isLoading = false
             switch result {
