@@ -35,6 +35,8 @@ Für die Installation in `~/Applications` inklusive eigener Python-Umgebung und 
 ./scripts/install_app.sh
 ```
 
+Der Prozess für signierte und notarisierte DMG-Downloads ist in [docs/distribution.md](docs/distribution.md) beschrieben.
+
 Das Swift-Paket kann außerdem mit Swift Package Manager gebaut werden:
 
 ```sh
