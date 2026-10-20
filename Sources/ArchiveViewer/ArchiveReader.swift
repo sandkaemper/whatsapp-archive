@@ -23,12 +23,22 @@ final class ArchiveReader {
 
     func loadChats(completion: @escaping (Result<[ChatSummary], Error>) -> Void) {
         queue.async { [databaseURL] in
-            let result = Self.withDatabase(databaseURL) { database in
+            let result: Result<[ChatSummary], Error>
+            do {
+                try Self.ensureMirrorIndex(databaseURL)
+                result = Self.withDatabase(databaseURL) { database in
+                let accountColumnsExist = Self.hasColumn(database, table: "chats", column: "account_id")
+                let accountFields = accountColumnsExist ? "c.account_id, c.account_name" : "'primary', 'Hauptkonto'"
+                let mirrorPredicate = accountColumnsExist ? Self.nonMirroredMessagePredicate : "1"
                 let sql = """
-                SELECT c.id, c.title, c.jid, c.session_type, COUNT(m.id), MAX(m.sent_at)
+                SELECT c.id, c.title, c.jid, \(accountFields), c.session_type, COUNT(m.id), MAX(m.sent_at)
                 FROM chats AS c
                 LEFT JOIN messages AS m ON m.chat_id = c.id
                     AND m.message_type != 6
+                    AND (m.message_type != 10 OR c.session_type = 1)
+                    AND \(mirrorPredicate)
+                WHERE c.session_type != 5
+                  AND c.jid NOT LIKE '%@newsletter'
                 GROUP BY c.id
                 ORDER BY MAX(m.sent_at) DESC, c.title COLLATE NOCASE
                 """
@@ -40,16 +50,47 @@ final class ArchiveReader {
                         id: Self.string(statement, 0) ?? "",
                         title: Self.string(statement, 1) ?? "Unbenannter Chat",
                         jid: Self.string(statement, 2) ?? "",
-                        sessionType: Self.optionalInt(statement, 3),
-                        messageCount: Int(sqlite3_column_int64(statement, 4)),
-                        latestMessageAt: Self.optionalDate(statement, 5),
+                        accountID: Self.string(statement, 3) ?? "primary",
+                        accountName: Self.string(statement, 4) ?? "Hauptkonto",
+                        sessionType: Self.optionalInt(statement, 5),
+                        messageCount: Int(sqlite3_column_int64(statement, 6)),
+                        latestMessageAt: Self.optionalDate(statement, 7),
                         sourceChatIDs: [Self.string(statement, 0) ?? ""]
                     ))
                 }
                 return chats
+                }
+            } catch {
+                result = .failure(error)
             }
             DispatchQueue.main.async { completion(result) }
         }
+    }
+
+    private static func ensureMirrorIndex(_ url: URL) throws {
+        var database: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
+        guard sqlite3_open_v2(url.path, &database, flags, nil) == SQLITE_OK, let database else {
+            let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? "Datei fehlt"
+            if let database { sqlite3_close(database) }
+            throw ArchiveReaderError.open(message)
+        }
+        defer { sqlite3_close(database) }
+        guard hasColumn(database, table: "chats", column: "account_id") else { return }
+        var errorMessage: UnsafeMutablePointer<CChar>?
+        let status = sqlite3_exec(
+            database,
+            "CREATE INDEX IF NOT EXISTS messages_source_stanza_id ON messages(source_stanza_id)",
+            nil,
+            nil,
+            &errorMessage
+        )
+        guard status == SQLITE_OK else {
+            let message = errorMessage.map { String(cString: $0) } ?? String(cString: sqlite3_errmsg(database))
+            sqlite3_free(errorMessage)
+            throw ArchiveReaderError.query("Index für doppelte Kontonachrichten konnte nicht vorbereitet werden: \(message)")
+        }
+        sqlite3_free(errorMessage)
     }
 
     func loadMessages(
@@ -62,18 +103,20 @@ final class ArchiveReader {
         queue.async { [databaseURL] in
             let result = Self.withDatabase(databaseURL) { database in
                 guard !chatIDs.isEmpty else { return [ArchivedMessage]() }
+                let mirrorPredicate = Self.hasColumn(database, table: "chats", column: "account_id")
+                    ? Self.nonMirroredMessagePredicate : "1"
                 let chatPlaceholders = Array(repeating: "?", count: chatIDs.count).joined(separator: ",")
                 let chatBindings = chatIDs.map(Binding.text)
                 if let aroundMessageID,
                    let anchorDate = try Self.messageDate(database, id: aroundMessageID) {
                     let older = try Self.readMessages(
                         database,
-                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND (m.sent_at < ? OR (m.sent_at = ? AND m.id <= ?)) ORDER BY m.sent_at DESC, m.id DESC LIMIT 100",
+                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND (m.message_type != 10 OR c.session_type = 1) AND \(mirrorPredicate) AND (m.sent_at < ? OR (m.sent_at = ? AND m.id <= ?)) ORDER BY m.sent_at DESC, m.id DESC LIMIT 100",
                         bindings: chatBindings + [.double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
                     ).reversed()
                     let newer = try Self.readMessages(
                         database,
-                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND (m.sent_at > ? OR (m.sent_at = ? AND m.id > ?)) ORDER BY m.sent_at ASC, m.id ASC LIMIT 100",
+                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND (m.message_type != 10 OR c.session_type = 1) AND \(mirrorPredicate) AND (m.sent_at > ? OR (m.sent_at = ? AND m.id > ?)) ORDER BY m.sent_at ASC, m.id ASC LIMIT 100",
                         bindings: chatBindings + [.double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
                     )
                     return Array(older) + newer
@@ -82,6 +125,8 @@ final class ArchiveReader {
                 var sql = Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders))"
                 var bindings: [Binding] = chatBindings
                 sql += " AND m.message_type != 6"
+                sql += " AND (m.message_type != 10 OR c.session_type = 1)"
+                sql += " AND \(mirrorPredicate)"
                 if let dateRange {
                     sql += " AND m.sent_at >= ? AND m.sent_at < ?"
                     bindings += [.double(dateRange.start.timeIntervalSince1970), .double(dateRange.endExclusive.timeIntervalSince1970)]
@@ -100,6 +145,8 @@ final class ArchiveReader {
     func searchMessages(_ query: String, completion: @escaping (Result<[MessageSearchResult], Error>) -> Void) {
         queue.async { [databaseURL] in
             let result = Self.withDatabase(databaseURL) { database in
+                let mirrorPredicate = Self.hasColumn(database, table: "chats", column: "account_id")
+                    ? Self.nonMirroredMessagePredicate : "1"
                 let sql = """
                 SELECT m.id, c.id, c.title, m.sent_at, m.text
                 FROM messages AS m
@@ -107,6 +154,10 @@ final class ArchiveReader {
                 WHERE (instr(lower(COALESCE(m.text, '')), lower(?)) > 0
                    OR instr(lower(c.title), lower(?)) > 0)
                   AND m.message_type != 6
+                  AND (m.message_type != 10 OR c.session_type = 1)
+                  AND COALESCE(c.session_type, -1) != 5
+                  AND c.jid NOT LIKE '%@newsletter'
+                  AND \(mirrorPredicate)
                 ORDER BY m.sent_at DESC, m.id DESC
                 LIMIT 100
                 """
@@ -131,8 +182,26 @@ final class ArchiveReader {
     }
 
     private static let messageSelect = """
-    SELECT m.id, m.chat_id, m.sender_jid, m.sender_name, m.sent_at, m.message_type, m.is_from_me, m.text
-    FROM messages AS m
+    SELECT m.id, m.chat_id, m.sender_jid, m.sender_name, m.sent_at, m.message_type, m.is_from_me, m.text, m.poll_data
+    FROM messages AS m JOIN chats AS c ON c.id = m.chat_id
+    """
+
+    // Stanza IDs are shared between WhatsApp account databases for mirrored
+    // conversations. Keep the primary copy, and otherwise keep one stable
+    // account copy so those messages never appear twice in the archive UI.
+    private static let nonMirroredMessagePredicate = """
+    (c.account_id = 'primary' OR NOT EXISTS (
+        SELECT 1
+        FROM messages AS mirror
+        JOIN chats AS mirror_chat ON mirror_chat.id = mirror.chat_id
+        WHERE mirror.source_stanza_id = m.source_stanza_id
+          AND mirror.source_stanza_id IS NOT NULL
+          AND mirror_chat.account_id != c.account_id
+          AND (mirror_chat.account_id = 'primary'
+               OR (c.account_id != 'primary' AND mirror_chat.account_id < c.account_id))
+          AND mirror.sent_at IS NOT NULL AND m.sent_at IS NOT NULL
+          AND abs(mirror.sent_at - m.sent_at) < 2
+    ))
     """
 
     private enum Binding {
@@ -165,6 +234,15 @@ final class ArchiveReader {
         return statement
     }
 
+    private static func hasColumn(_ database: OpaquePointer, table: String, column: String) -> Bool {
+        guard let statement = try? prepare(database, "PRAGMA table_info(\(table))") else { return false }
+        defer { sqlite3_finalize(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if string(statement, 1) == column { return true }
+        }
+        return false
+    }
+
     private static func bind(_ binding: Binding, to statement: OpaquePointer, at index: Int32) {
         switch binding {
         case .text(let value):
@@ -191,6 +269,7 @@ final class ArchiveReader {
                 messageType: optionalInt(statement, 5),
                 isFromMe: sqlite3_column_int(statement, 6) != 0,
                 text: string(statement, 7),
+                poll: string(statement, 8).flatMap { try? JSONDecoder().decode(ArchivedPoll.self, from: Data($0.utf8)) },
                 media: []
             ))
         }
@@ -228,6 +307,7 @@ final class ArchiveReader {
                 messageType: message.messageType,
                 isFromMe: message.isFromMe,
                 text: message.text,
+                poll: message.poll,
                 media: mediaByMessage[message.id] ?? []
             )
         }

@@ -5,15 +5,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import sqlite3
 import sys
 import tempfile
-import zipfile
 from pathlib import Path
+import pyzipper
 
 ROOT = Path.home() / "Documents/WhatsAppArchive"
 DB = ROOT / "Archive/whatsapp-archive.sqlite"
 MERGES = ROOT / "Archive/chat-merges.json"
+CHAT_NAMES = ROOT / "Archive/chat-names.json"
 
 
 def file_hash(path: Path) -> str:
@@ -32,6 +34,9 @@ def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit("Aufruf: backup_archive.py ZIEL.zip")
     target = Path(sys.argv[1]).expanduser().resolve()
+    password = sys.stdin.buffer.readline().rstrip(b"\r\n")
+    if not password:
+        raise ValueError("Kein Sicherungspasswort übergeben.")
     if not DB.is_file():
         raise FileNotFoundError(f"Archivdatenbank nicht gefunden: {DB}")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -48,6 +53,8 @@ def main() -> int:
         files = {"Archive/whatsapp-archive.sqlite": snapshot}
         if MERGES.is_file():
             files["Archive/chat-merges.json"] = MERGES
+        if CHAT_NAMES.is_file():
+            files["Archive/chat-names.json"] = CHAT_NAMES
         media_root = ROOT / "Media"
         if media_root.is_dir():
             for item in media_root.rglob("*"):
@@ -59,8 +66,14 @@ def main() -> int:
             manifest[name] = file_hash(path)
             progress(10 + int(index / total * 25), f"Dateien werden vorbereitet ({index}/{total})")
         temporary_target = target.with_name(target.name + ".tmp")
+        salt = secrets.token_bytes(16)
+        rounds = 600_000
+        zip_password = hashlib.pbkdf2_hmac("sha256", password, salt, rounds).hex().encode("ascii")
         try:
-            with zipfile.ZipFile(temporary_target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            with pyzipper.AESZipFile(temporary_target, "w", compression=pyzipper.ZIP_DEFLATED, compresslevel=6) as archive:
+                archive.setpassword(zip_password)
+                archive.setencryption(pyzipper.WZ_AES, nbits=256)
+                archive.comment = json.dumps({"kdf": "pbkdf2-sha256", "rounds": rounds, "salt": salt.hex()}).encode("utf-8")
                 for index, (name, path) in enumerate(files.items(), start=1):
                     archive.write(path, name)
                     progress(35 + int(index / total * 64), f"Sicherung wird gepackt ({index}/{total})")

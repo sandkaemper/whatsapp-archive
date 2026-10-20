@@ -7,6 +7,7 @@ import os
 import plistlib
 import sqlite3
 import sys
+import uuid
 from collections import Counter
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -50,6 +51,7 @@ def main() -> int:
     password = ""
     backup = None
     destination: Path | None = None
+    contacts_destination: Path | None = None
     try:
         password = backup_password(backup_dir)
         backup = EncryptedBackup(backup_directory=str(backup_dir), passphrase=password)
@@ -232,6 +234,107 @@ def main() -> int:
                 )
         else:
             print("Keine eindeutige ContactsV2.sqlite im WhatsApp-Backup gefunden.")
+
+        # WhatsApp stores additional signed-in iOS accounts in separate per-account
+        # databases under data/<UUID>/ instead of adding an account column to the
+        # main ChatStorage.sqlite.
+        print(f"ACCOUNT_SOURCE\tprimary\tHauptkonto\t{destination}\t{contacts_destination or '-'}")
+        with backup.manifest_db_cursor() as cursor:
+            cursor.execute(
+                "SELECT domain,relativePath FROM Files WHERE domain=? AND flags=1 "
+                "AND relativePath LIKE 'data/%/ChatStorage.sqlite' ORDER BY relativePath",
+                (WHATSAPP_DOMAIN,),
+            )
+            account_rows = cursor.fetchall()
+        archive_root = DEFAULT_MEDIA_OUTPUT.resolve()
+        for account_index, (account_domain, account_path) in enumerate(account_rows, start=2):
+            parts = PurePosixPath(account_path).parts
+            if len(parts) != 3 or parts[0] != "data" or parts[2] != CHAT_DB:
+                continue
+            try:
+                account_id = str(uuid.UUID(parts[1]))
+            except ValueError:
+                continue
+            account_db_path = output_dir / f"ChatStorage-{account_id}-{timestamp}.sqlite"
+            backup.extract_file(
+                relative_path=account_path,
+                domain_like=account_domain,
+                output_filename=str(account_db_path),
+            )
+            os.chmod(account_db_path, 0o600)
+            account_db = sqlite3.connect(str(account_db_path))
+            try:
+                account_db.execute("PRAGMA query_only = ON")
+                if account_db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                    raise RuntimeError(f"Integritätsprüfung fehlgeschlagen: {account_path}")
+                media_paths = sorted({
+                    row[0] for row in account_db.execute(
+                        "SELECT ZMEDIALOCALPATH FROM ZWAMEDIAITEM "
+                        "WHERE ZMEDIALOCALPATH IS NOT NULL AND ZMEDIALOCALPATH != ''"
+                    ) if isinstance(row[0], str)
+                })
+            finally:
+                account_db.close()
+
+            account_contacts_path = f"data/{account_id}/{CONTACT_DB}"
+            with backup.manifest_db_cursor() as cursor:
+                cursor.execute(
+                    "SELECT domain,relativePath FROM Files WHERE domain=? AND relativePath=? AND flags=1",
+                    (WHATSAPP_DOMAIN, account_contacts_path),
+                )
+                contact_row = cursor.fetchone()
+            account_contacts_destination = "-"
+            if contact_row:
+                account_contacts_destination_path = output_dir / f"ContactsV2-{account_id}-{timestamp}.sqlite"
+                backup.extract_file(
+                    relative_path=contact_row[1], domain_like=contact_row[0],
+                    output_filename=str(account_contacts_destination_path),
+                )
+                os.chmod(account_contacts_destination_path, 0o600)
+                account_contacts_destination = str(account_contacts_destination_path)
+
+            requested_paths = [f"data/{account_id}/Message/{path}" for path in media_paths]
+            account_manifest_media: dict[str, bytes] = {}
+            with backup.manifest_db_cursor() as cursor:
+                for start in range(0, len(requested_paths), 400):
+                    batch = requested_paths[start:start + 400]
+                    if not batch:
+                        continue
+                    placeholders = ",".join("?" for _ in batch)
+                    cursor.execute(
+                        f"SELECT relativePath,file FROM Files WHERE domain=? AND flags=1 "
+                        f"AND relativePath IN ({placeholders})",
+                        (account_domain, *batch),
+                    )
+                    account_manifest_media.update(cursor.fetchall())
+            for media_path in media_paths:
+                posix_path = PurePosixPath(media_path)
+                if posix_path.is_absolute() or not posix_path.parts or any(
+                    part in ("", ".", "..") for part in posix_path.parts
+                ):
+                    continue
+                manifest_path = f"data/{account_id}/Message/{media_path}"
+                metadata_blob = account_manifest_media.get(manifest_path)
+                if metadata_blob is None:
+                    continue
+                target_relative = Path("Media") / account_id / Path(*posix_path.parts[1:])
+                target = (archive_root / target_relative).resolve()
+                if not target.is_relative_to(archive_root):
+                    continue
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    backup.extract_file(
+                        relative_path=manifest_path,
+                        domain_like=account_domain,
+                        output_filename=str(target),
+                    )
+                    os.chmod(target, 0o600)
+                except Exception:
+                    target.unlink(missing_ok=True)
+            print(
+                f"ACCOUNT_SOURCE\t{account_id}\tZusatzkonto {account_index - 1}\t"
+                f"{account_db_path}\t{account_contacts_destination}"
+            )
         print("Nachrichteninhalte wurden nicht ausgegeben.")
         return 0
     except IncorrectPassphraseError:

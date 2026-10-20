@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Anleitung für WhatsApp-Archiv: Finder-Backup erstellen, Chats importieren, Archiv sichern und wiederherstellen.">
+  <title>WhatsApp-Archiv – Benutzerhandbuch</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --green: #22c55e;
+      --green-dark: #15803d;
+      --ink: #19211c;
+      --muted: #65716a;
+      --paper: #fff;
+      --page: #f2f6f3;
+      --line: #dce6df;
+      --note: #e9f8ee;
+      --warn: #fff4dc;
+      --shadow: 0 18px 60px #173c2420;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--page);
+      font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    a { color: var(--green-dark); text-underline-offset: 3px; }
+    .hero {
+      padding: 54px 24px 46px;
+      color: #f7fff9;
+      background: radial-gradient(circle at 85% 5%, #45db7b88, transparent 32%), linear-gradient(130deg, #102c1c, #176438 65%, #228447);
+    }
+    .hero-inner, main { width: min(960px, calc(100% - 36px)); margin: 0 auto; }
+    .eyebrow { margin: 0 0 10px; color: #b6f2c8; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; font-size: .78rem; }
+    h1 { max-width: 720px; margin: 0; font-size: clamp(2.1rem, 6vw, 3.5rem); line-height: 1.1; letter-spacing: -.04em; }
+    .hero p:last-child { max-width: 690px; margin: 18px 0 0; color: #e1f4e7; font-size: 1.1rem; }
+    main { padding: 30px 0 64px; }
+    .quicknav {
+      display: flex; flex-wrap: wrap; gap: 9px; margin: 0 0 26px; padding: 16px;
+      border: 1px solid var(--line); border-radius: 16px; background: var(--paper); box-shadow: var(--shadow);
+    }
+    .quicknav a { padding: 7px 12px; border-radius: 999px; background: var(--note); font-size: .92rem; font-weight: 650; text-decoration: none; }
+    section.card { margin: 18px 0; padding: clamp(20px, 4vw, 34px); border: 1px solid var(--line); border-radius: 18px; background: var(--paper); box-shadow: var(--shadow); }
+    h2 { margin: 0 0 14px; font-size: clamp(1.45rem, 3vw, 2rem); line-height: 1.2; letter-spacing: -.025em; }
+    h3 { margin: 23px 0 8px; font-size: 1.08rem; }
+    p { margin: 10px 0; }
+    ol, ul { padding-left: 1.4rem; }
+    li { margin: 8px 0; padding-left: 3px; }
+    .steps { counter-reset: step; list-style: none; padding: 0; }
+    .steps li { position: relative; min-height: 38px; margin: 12px 0; padding: 2px 0 2px 50px; }
+    .steps li::before {
+      counter-increment: step; content: counter(step); position: absolute; left: 0; top: -1px;
+      display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+      color: #083b1b; background: #9aeab2; font-weight: 800;
+    }
+    .callout { margin: 20px 0; padding: 15px 18px; border-left: 4px solid var(--green); border-radius: 10px; background: var(--note); }
+    .callout.warning { border-left-color: #e2a01d; background: var(--warn); }
+    .callout p:first-child { margin-top: 0; }
+    .callout p:last-child { margin-bottom: 0; }
+    code, kbd { padding: .12em .4em; border: 1px solid var(--line); border-radius: 6px; background: var(--page); font: .92em ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+    .path { display: block; margin: 12px 0; padding: 13px 15px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); }
+    .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .mini { padding: 17px; border: 1px solid var(--line); border-radius: 14px; background: var(--page); }
+    .mini h3 { margin: 0 0 7px; }
+    .small { color: var(--muted); font-size: .92rem; }
+    footer { padding: 22px 10px 0; color: var(--muted); text-align: center; font-size: .9rem; }
+    @media (max-width: 640px) {
+      .hero { padding: 40px 0 34px; }
+      .hero-inner, main { width: min(100% - 24px, 960px); }
+      .two-col { grid-template-columns: 1fr; }
+      section.card { border-radius: 14px; }
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --ink: #edf5ef; --muted: #a7b5ab; --paper: #202923; --page: #141a16; --line: #35443a; --note: #203b2a; --warn: #40351f; --shadow: 0 16px 50px #0003; --green-dark: #83e69f; }
+      .callout.warning { color: #fff1cd; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <p class="eyebrow">Benutzerhandbuch</p>
+      <h1>WhatsApp-Chats lokal archivieren</h1>
+      <p>Vom verschlüsselten iPhone-Backup im Finder bis zur passwortgeschützten Archivdatei: Diese Anleitung führt durch den vollständigen Ablauf.</p>
+    </div>
+  </header>
+
+  <main>
+    <nav class="quicknav" aria-label="Inhaltsverzeichnis">
+      <a href="#finder-backup">1. Finder-Backup</a>
+      <a href="#backup-ort">2. Speicherort</a>
+      <a href="#import">3. Einlesen</a>
+      <a href="#chat-funktionen">Chats lesen und verwalten</a>
+      <a href="#archivieren">4. Archiv sichern</a>
+      <a href="#wiederherstellen">5. Wiederherstellen</a>
+      <a href="#installation">Installation</a>
+      <a href="#dateien">Dateien & Hilfe</a>
+    </nav>
+
+    <section class="card" id="finder-backup">
+      <h2>1. Ein verschlüsseltes Backup im Finder erstellen</h2>
+      <p>WhatsApp-Archiv liest ein lokales Finder-Backup aus. Ein iCloud-Backup kann die App nicht direkt einlesen. Für den Import muss das Finder-Backup verschlüsselt sein.</p>
+      <ol class="steps">
+        <li>Verbinde das iPhone per Kabel mit dem Mac und entsperre es.</li>
+        <li>Öffne den <strong>Finder</strong> und wähle das iPhone in der Seitenleiste aus. Bestätige auf Mac und iPhone gegebenenfalls <strong>Vertrauen</strong>.</li>
+        <li>Öffne den Tab <strong>Allgemein</strong>. Wähle <strong>Alle Daten deines iPhone auf diesem Mac sichern</strong>.</li>
+        <li>Aktiviere <strong>Lokales Backup verschlüsseln</strong>. Lege das Finder-Backup-Passwort fest und notiere es sicher.</li>
+        <li>Klicke auf <strong>Backup jetzt erstellen</strong> und warte, bis der Finder Datum und Uhrzeit des letzten Backups aktualisiert.</li>
+      </ol>
+      <div class="callout warning">
+        <p><strong>Finder-Passwort merken:</strong> Dieses Passwort schützt das iPhone-Backup und wird beim ersten Import benötigt. Ohne das Passwort lässt sich ein verschlüsseltes Backup nicht auslesen. Es ist ein anderes Passwort als das optionale Passwort für die ZIP-Archiv-Sicherung.</p>
+      </div>
+      <p class="small">Die Bezeichnungen können je nach macOS-Version leicht abweichen. Apple beschreibt den Finder-Ablauf in der Anleitung <a href="https://support.apple.com/de-de/108796">„Ein Backup für dein iPhone oder iPad mit deinem Mac erstellen“</a>.</p>
+    </section>
+
+    <section class="card" id="backup-ort">
+      <h2>2. Wo liegt das Finder-Backup?</h2>
+      <p>Finder-Backups liegen normalerweise in diesem Benutzerordner:</p>
+      <code class="path">~/Library/Application Support/MobileSync/Backup/</code>
+      <ol class="steps">
+        <li>Wechsle in den Finder.</li>
+        <li>Wähle in der Menüleiste <strong>Gehe zu → Gehe zum Ordner …</strong> (Tastenkürzel <kbd>⌘</kbd> + <kbd>Umschalt</kbd> + <kbd>G</kbd>).</li>
+        <li>Füge den Pfad oben ein und drücke die Eingabetaste.</li>
+        <li>Öffne bei Bedarf den Ordner des gewünschten Geräts. Der konkrete Backup-Ordner hat häufig einen langen Gerätebezeichner und enthält die Dateien <code>Manifest.db</code> und <code>Manifest.plist</code>.</li>
+      </ol>
+      <p>Wenn es mehrere Geräteordner gibt, wähle den, dessen Backup-Zeitpunkt zum zuletzt im Finder angezeigten Backup passt. Der App-Auswahldialog öffnet diesen Speicherort bereits, sofern er vorhanden ist.</p>
+      <p class="small">Apple erläutert den Speicherort unter <a href="https://support.apple.com/de-de/108809">„Backups deines iPhone, iPad und iPod touch finden und verwalten“</a>.</p>
+    </section>
+
+    <section class="card" id="import">
+      <h2>3. Backup in WhatsApp-Archiv einlesen</h2>
+      <ol class="steps">
+        <li>Öffne <strong>WhatsApp-Archiv</strong> aus dem Ordner „Programme“.</li>
+        <li>Klicke links auf <strong>Einstellungen</strong> und dann auf <strong>Backup einlesen</strong>.</li>
+        <li>Wähle den Geräteordner, der <code>Manifest.db</code> und <code>Manifest.plist</code> enthält, und bestätige die Auswahl.</li>
+        <li>Gib das <strong>Finder-Backup-Passwort</strong> ein, wenn du dazu aufgefordert wirst. macOS kann zusätzlich nach der Freigabe des lokal gespeicherten Passworts im Schlüsselbund fragen.</li>
+        <li>Warte, bis Extraktion und Import abgeschlossen sind. Die App zeigt den Status und anschließend eine Ergebnisübersicht.</li>
+      </ol>
+      <div class="two-col">
+        <div class="mini">
+          <h3>Weitere Importe</h3>
+          <p>Ein neueres Backup kann später erneut eingelesen werden. Vorhandene Nachrichten werden anhand stabiler Kennungen abgeglichen; neu hinzugekommene Nachrichten werden ergänzt.</p>
+        </div>
+        <div class="mini">
+          <h3>Nachrichten auf dem iPhone löschen</h3>
+          <p>Das lokale Archiv ist unabhängig vom iPhone. Ein späterer Import entfernt archivierte Nachrichten nicht, nur weil sie im neuen Backup fehlen.</p>
+        </div>
+      </div>
+      <p>Bei mehreren WhatsApp-Konten kannst du links das anzuzeigende Konto wählen. Das Standardkonto und die Kontonamen stellst du unter <strong>Einstellungen → WhatsApp-Konten</strong> ein.</p>
+      <p>Du kannst den Anzeigenamen eines Chats ändern, indem du den Chat in der linken Liste mit der rechten Maustaste anklickst und <strong>Anzeigenamen ändern</strong> wählst. Der Name wird lokal gespeichert und bleibt bei weiteren Importen erhalten. Über <strong>Originalnamen wiederherstellen</strong> kannst du die Änderung zurücknehmen.</p>
+    </section>
+
+    <section class="card" id="chat-funktionen">
+      <h2>Chats lesen, durchsuchen und verwalten</h2>
+      <ul>
+        <li>Das Suchfeld links findet Chats und Nachrichten. Wähle einen Nachrichtentreffer, um den Verlauf an dieser Stelle zu öffnen.</li>
+        <li>Im geöffneten Chat kannst du einen Zeitraum einstellen und mit <strong>Anwenden</strong> filtern. Ältere Nachrichten werden in Abschnitten nachgeladen.</li>
+        <li>Anhänge öffnest du über das Anhangsymbol. Bilder erscheinen, wenn verfügbar, direkt als Vorschau.</li>
+        <li>Über <strong>Weitere → Chats zusammenführen</strong> kannst du zwei Chatverläufe verbinden und einen sichtbaren Namen auswählen. Im selben Menü lässt sich die Zusammenführung später aufheben.</li>
+        <li>Für einen einzelnen Chat kannst du per Rechtsklick in der Chatliste einen Anzeigenamen vergeben. Die Namensänderung betrifft nur dieses lokale Archiv.</li>
+      </ul>
+      <p class="small">Systemereignisse vom Typ 6 sowie Ereignisse vom Typ 10 in Einzelchats werden ausgeblendet. In Gruppen zeigt die App Ereignisse vom Typ 10 als Gruppenereignisse. Nicht verfügbare Medien werden nicht in der Vorschau geöffnet.</p>
+    </section>
+
+    <section class="card" id="archivieren">
+      <h2>4. Das lokale Archiv als ZIP sichern</h2>
+      <p>Der Import speichert Chats auf diesem Mac. <strong>Archiv sichern</strong> erstellt zusätzlich eine eigenständige ZIP-Datei, die du an einem anderen sicheren Ort ablegen kannst.</p>
+      <ol class="steps">
+        <li>Öffne <strong>Einstellungen → Archiv sichern</strong>.</li>
+        <li>Wähle im Speichern-Dialog Dateiname und Zielordner. Für eine zusätzliche Kopie eignet sich zum Beispiel ein externes Laufwerk.</li>
+        <li>Lege ein Passwort mit mindestens acht Zeichen fest und gib es zur Bestätigung erneut ein.</li>
+        <li>Warte, bis der Fortschritt 100&nbsp;% erreicht und die Erfolgsmeldung erscheint.</li>
+      </ol>
+      <div class="callout">
+        <p><strong>Verschlüsselung:</strong> Die ZIP-Datei wird mit AES-256 verschlüsselt. Das ZIP-Passwort wird von der App nicht gespeichert. Bewahre es getrennt von der Datei sicher auf; ohne dieses Passwort ist eine Wiederherstellung nicht möglich.</p>
+      </div>
+      <p>Die Sicherung enthält die Archivdatenbank, Medien, Chat-Zusammenführungen und eigene Chat-Anzeigenamen. Das ist eine Sicherung des <em>WhatsApp-Archivs</em>, kein Finder-Backup des iPhones.</p>
+    </section>
+
+    <section class="card" id="wiederherstellen">
+      <h2>5. Eine Archiv-Sicherung wiederherstellen</h2>
+      <ol class="steps">
+        <li>Öffne <strong>Einstellungen → Wiederherstellen</strong>.</li>
+        <li>Wähle die zuvor mit WhatsApp-Archiv erstellte passwortgeschützte ZIP-Datei.</li>
+        <li>Bestätige, dass du das aktuelle lokale Archiv ersetzen möchtest.</li>
+        <li>Gib das <strong>ZIP-Sicherungspasswort</strong> ein und warte die Prüfung und Wiederherstellung ab.</li>
+        <li>Nach der Erfolgsmeldung lädt die App die wiederhergestellten Chats.</li>
+      </ol>
+      <div class="callout warning">
+        <p><strong>Achtung:</strong> Wiederherstellen ersetzt das aktuell geöffnete lokale Archiv einschließlich Datenbank, Medien, Chat-Zusammenführungen und eigener Chatnamen durch den Stand der ZIP-Datei. Es verändert oder löscht keine Daten auf dem iPhone.</p>
+      </div>
+      <p>Die App prüft vor dem Austausch das Passwort, die Dateiliste, Prüfsummen und die Datenbank. Verwende diese Funktion für eine WhatsApp-Archiv-ZIP, nicht für den Geräteordner eines Finder-Backups.</p>
+    </section>
+
+    <section class="card" id="installation">
+      <h2>App installieren und aktualisieren</h2>
+      <p>Die installierte App liegt unter <code>~/Applications/WhatsApp-Archiv.app</code>. Die Import- und Sicherungsskripte sowie die Python-Umgebung liegen unter <code>~/Library/Application Support/WhatsAppArchive/</code>.</p>
+      <p>Zum Entwickeln und Installieren aus dem Projektordner dienen <code>scripts/build_app.sh</code> und <code>scripts/install_app.sh</code>. Beende WhatsApp-Archiv vor dem Aktualisieren. Das normale Benutzen der App erfordert weder Xcode noch eine Entwicklungsumgebung.</p>
+    </section>
+
+    <section class="card" id="dateien">
+      <h2>Wo speichert die App ihre Daten?</h2>
+      <ul>
+        <li><strong>Archivdatenbank:</strong> <code>~/Documents/WhatsAppArchive/Archive/whatsapp-archive.sqlite</code></li>
+        <li><strong>Medien:</strong> <code>~/Documents/WhatsAppArchive/Media/</code></li>
+        <li><strong>Temporär extrahierte Datenbanken:</strong> <code>~/Documents/WhatsAppArchive/Imports/</code></li>
+        <li><strong>Kontonamen und Standardkonto:</strong> <code>~/Documents/WhatsAppArchive/Archive/account-names.json</code></li>
+      </ul>
+      <h3>Wenn etwas nicht funktioniert</h3>
+      <ul>
+        <li><strong>Backup wird nicht erkannt:</strong> Wähle den inneren Geräteordner mit <code>Manifest.db</code> und <code>Manifest.plist</code>, nicht den übergeordneten Ordner <code>Backup</code>.</li>
+        <li><strong>Passwortfehler beim Import:</strong> Verwende das Verschlüsselungspasswort des Finder-Backups. Es ist nicht dein iPhone-Code und nicht das Passwort der ZIP-Sicherung.</li>
+        <li><strong>ZIP lässt sich nicht wiederherstellen:</strong> Verwende das Passwort, das beim Erstellen dieser Archiv-Sicherung zweimal eingegeben wurde.</li>
+        <li><strong>Der Vorgang wirkt langsam:</strong> Große Backups mit vielen Medien benötigen Zeit. Warte auf die Abschlussmeldung und beende die App während des Vorgangs nicht.</li>
+      </ul>
+    </section>
+
+    <footer>
+      <p>WhatsApp-Archiv speichert die importierten Inhalte lokal auf dem Mac. Diese Anleitung bezieht sich auf die aktuelle Benutzeroberfläche der App.</p>
+    </footer>
+  </main>
+</body>
+</html>

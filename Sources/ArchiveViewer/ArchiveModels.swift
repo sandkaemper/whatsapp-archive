@@ -4,6 +4,8 @@ struct ChatSummary: Identifiable, Hashable {
     let id: String
     let title: String
     let jid: String
+    let accountID: String
+    let accountName: String
     let sessionType: Int?
     let messageCount: Int
     let latestMessageAt: Date?
@@ -19,7 +21,18 @@ struct ArchivedMessage: Identifiable, Hashable {
     let messageType: Int?
     let isFromMe: Bool
     let text: String?
+    let poll: ArchivedPoll?
     let media: [ArchivedMedia]
+
+    var isProtobufOnlyContainer: Bool {
+        let hasText = !(text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        return !hasText && !media.isEmpty && media.allSatisfy(\.isProtobuf)
+    }
+}
+
+struct ArchivedPoll: Hashable, Decodable {
+    let question: String
+    let options: [String]
 }
 
 struct ArchivedMedia: Identifiable, Hashable {
@@ -49,6 +62,15 @@ struct ArchivedMedia: Identifiable, Hashable {
         case "jpg", "jpeg", "png", "gif", "webp", "heic", "tif", "tiff": true
         default: false
         }
+    }
+
+    var isVoiceMessage: Bool {
+        fileURL?.pathExtension.lowercased() == "opus"
+    }
+
+    var isProtobuf: Bool {
+        let ext = fileURL?.pathExtension ?? URL(fileURLWithPath: title ?? "").pathExtension
+        return ext.lowercased() == "protobuf"
     }
 
     var systemImage: String {

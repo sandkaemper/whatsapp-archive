@@ -11,9 +11,20 @@ private struct SavedChatMergeCollection: Codable {
     var merges: [SavedChatMerge] = []
 }
 
+private struct SavedAccountNames: Codable {
+    var names: [String: String] = [:]
+    var defaultAccountID: String?
+}
+
+private struct SavedChatNames: Codable {
+    var names: [String: String] = [:]
+}
+
 @MainActor
 final class ArchiveViewModel: ObservableObject {
     @Published var chats: [ChatSummary] = []
+    @Published var selectedAccountID = "primary"
+    @Published var defaultAccountID = "primary"
     @Published var searchResults: [MessageSearchResult] = []
     @Published var messages: [ArchivedMessage] = []
     @Published var selectedChat: ChatSummary?
@@ -30,6 +41,8 @@ final class ArchiveViewModel: ObservableObject {
     @Published var backupImportResult = ""
     @Published var showBackupImportResult = false
     @Published var showMergeSheet = false
+    @Published var showSettings = false
+    @Published var accountNameDraft: [String: String] = [:]
     @Published var showRestoreConfirmation = false
     @Published private(set) var isPerformingArchiveOperation = false
     @Published private(set) var archiveOperationProgress = 0.0
@@ -41,10 +54,22 @@ final class ArchiveViewModel: ObservableObject {
     private let archiveURL: URL
     private var sourceChats: [ChatSummary] = []
     private var savedMerges = SavedChatMergeCollection()
+    private var savedAccountNames = SavedAccountNames()
+    private var savedChatNames = SavedChatNames()
     private var searchTask: Task<Void, Never>?
     private var activeChatLoad = UUID()
     private var didStartChatLoad = false
     private var currentDateRange: MessageDateRange?
+
+    var accountChoices: [(id: String, name: String)] {
+        Dictionary(chats.filter { $0.accountID != "merged" }.map { ($0.accountID, $0.accountName) }, uniquingKeysWith: { first, _ in first })
+            .map { (id: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    var visibleChats: [ChatSummary] {
+        chats.filter { $0.accountID == selectedAccountID || $0.accountID == "merged" }
+    }
 
     init() {
         archiveURL = FileManager.default.homeDirectoryForCurrentUser
@@ -68,7 +93,10 @@ final class ArchiveViewModel: ObservableObject {
             case .success(let chats):
                 self.sourceChats = chats
                 self.savedMerges = self.readSavedMerges()
-                self.chats = Self.applying(self.savedMerges.merges, to: chats)
+                self.savedAccountNames = self.readAccountNames()
+                self.savedChatNames = self.readChatNames()
+                self.chats = self.withAccountNames(Self.applying(self.savedMerges.merges, to: chats))
+                self.applySavedDefaultAccount()
                 self.errorMessage = chats.isEmpty ? "Das Archiv enthält noch keine Chats oder ist nicht erreichbar." : nil
             case .failure(let error):
                 self.errorMessage = "\(error.localizedDescription)\n\(self.archivePath)\nImportiere zuerst ChatStorage.sqlite mit dem Importskript."
@@ -84,16 +112,14 @@ final class ArchiveViewModel: ObservableObject {
 
         Task {
             do {
-                let projectRoot = Bundle.main.bundleURL
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                let pythonURL = projectRoot.appendingPathComponent(".venv/bin/python")
-                let extractorURL = projectRoot.appendingPathComponent("extract_chat_database.py")
-                let importerURL = projectRoot.appendingPathComponent("import_chat_archive.py")
+                let supportRoot = Self.helperRoot
+                let pythonURL = supportRoot.appendingPathComponent(".venv/bin/python")
+                let extractorURL = supportRoot.appendingPathComponent("extract_chat_database.py")
+                let importerURL = supportRoot.appendingPathComponent("import_chat_archive.py")
                 guard FileManager.default.isExecutableFile(atPath: pythonURL.path),
                       FileManager.default.fileExists(atPath: extractorURL.path),
                       FileManager.default.fileExists(atPath: importerURL.path) else {
-                    throw BackupImportError("Python-Umgebung oder Importskripte fehlen im Projektordner.")
+                    throw BackupImportError("Python-Umgebung oder Importskripte fehlen. Bitte WhatsApp-Archiv erneut mit install_app.sh installieren.")
                 }
 
                 let extractionReport = try await Self.runPython(
@@ -103,11 +129,25 @@ final class ArchiveViewModel: ObservableObject {
                     progress: { [self] status in self.backupImportStatus = status }
                 )
                 backupImportStatus = "Chats und Kontaktnamen werden ins Archiv übernommen …"
-                let importReport = try await Self.runPython(pythonURL, scriptURL: importerURL, arguments: [])
+                let accountSources = Self.accountSources(from: extractionReport)
+                guard !accountSources.isEmpty else {
+                    throw BackupImportError("Im Backup wurden keine lesbaren WhatsApp-Kontodaten gefunden.")
+                }
+                var importReports: [String] = []
+                for source in accountSources {
+                    backupImportStatus = "\(source.name) wird ins Archiv übernommen …"
+                    let importReport = try await Self.runPython(
+                        pythonURL,
+                        scriptURL: importerURL,
+                        arguments: [source.database.path, archiveURL.path, source.contacts?.path ?? "-", source.id, source.name]
+                    )
+                    importReports.append(importReport)
+                }
                 let refreshedSourceChats = try await refreshChats()
                 sourceChats = refreshedSourceChats
-                let refreshedChats = Self.applying(savedMerges.merges, to: refreshedSourceChats)
+                let refreshedChats = withAccountNames(Self.applying(savedMerges.merges, to: refreshedSourceChats))
                 chats = refreshedChats
+                applySavedDefaultAccount()
                 if let selectedChat, let refreshed = refreshedChats.first(where: { $0.id == selectedChat.id }) {
                     select(refreshed)
                 } else if selectedChat != nil {
@@ -115,7 +155,7 @@ final class ArchiveViewModel: ObservableObject {
                     messages = []
                 }
                 errorMessage = nil
-                backupImportResult = "Backup erfolgreich eingelesen.\n\n\(importReport)\n\n\(Self.relevantMediaReport(from: extractionReport))"
+                backupImportResult = "Backup erfolgreich eingelesen.\n\n\(importReports.joined(separator: "\n\n"))\n\n\(Self.relevantMediaReport(from: extractionReport))"
             } catch {
                 backupImportResult = "Backup konnte nicht vollständig eingelesen werden.\n\n\(error.localizedDescription)\n\nDu kannst denselben Import erneut starten. Bereits übernommene Nachrichten werden anhand ihrer stabilen IDs abgeglichen; dadurch entstehen beim Fortsetzen keine Duplikate."
             }
@@ -130,12 +170,33 @@ final class ArchiveViewModel: ObservableObject {
             ?? "Der Medienstatus wurde vom Extraktor nicht ausgegeben."
     }
 
-    func createArchiveBackup(at destination: URL) {
+    private struct ExtractedAccountSource {
+        let id: String
+        let name: String
+        let database: URL
+        let contacts: URL?
+    }
+
+    private static func accountSources(from report: String) -> [ExtractedAccountSource] {
+        report.split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count == 5, fields[0] == "ACCOUNT_SOURCE" else { return nil }
+            return ExtractedAccountSource(
+                id: fields[1],
+                name: fields[2],
+                database: URL(fileURLWithPath: fields[3]),
+                contacts: fields[4] == "-" ? nil : URL(fileURLWithPath: fields[4])
+            )
+        }
+    }
+
+    func createArchiveBackup(at destination: URL, password: String) {
         let temporaryURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("WhatsAppArchive-\(UUID().uuidString).zip")
         runArchiveOperation(
             script: "backup_archive.py",
             arguments: [temporaryURL.path],
+            password: password,
             success: "Archiv einschließlich Medien und Chat-Zusammenführungen wurde gesichert.",
             copyResultTo: destination,
             removeTemporaryResult: temporaryURL
@@ -147,15 +208,16 @@ final class ArchiveViewModel: ObservableObject {
         showRestoreConfirmation = true
     }
 
-    func restoreArchiveBackup() {
+    func restoreArchiveBackup(password: String) {
         guard let source = pendingRestoreURL else { return }
         pendingRestoreURL = nil
-        runArchiveOperation(script: "restore_archive.py", arguments: [source.path], success: "Archiv wurde wiederhergestellt.")
+        runArchiveOperation(script: "restore_archive.py", arguments: [source.path], password: password, success: "Archiv wurde wiederhergestellt.")
     }
 
     private func runArchiveOperation(
         script: String,
         arguments: [String],
+        password: String,
         success: String,
         copyResultTo destination: URL? = nil,
         removeTemporaryResult temporaryURL: URL? = nil
@@ -167,16 +229,17 @@ final class ArchiveViewModel: ObservableObject {
         backupImportStatus = script == "backup_archive.py" ? "Archiv wird gesichert …" : "Archiv wird wiederhergestellt …"
         Task {
             do {
-                let projectRoot = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-                let pythonURL = projectRoot.appendingPathComponent(".venv/bin/python")
-                let scriptURL = projectRoot.appendingPathComponent(script)
+                let supportRoot = Self.helperRoot
+                let pythonURL = supportRoot.appendingPathComponent(".venv/bin/python")
+                let scriptURL = supportRoot.appendingPathComponent(script)
                 guard FileManager.default.isExecutableFile(atPath: pythonURL.path), FileManager.default.fileExists(atPath: scriptURL.path) else {
-                    throw BackupImportError("Python-Umgebung oder Archivskript fehlt im Projektordner.")
+                    throw BackupImportError("Python-Umgebung oder Archivskript fehlt. Bitte WhatsApp-Archiv erneut mit install_app.sh installieren.")
                 }
                 _ = try await Self.runPython(
                     pythonURL,
                     scriptURL: scriptURL,
                     arguments: arguments,
+                    inputData: Data((password + "\n").utf8),
                     progress: { [self] status in
                         let parts = status.split(separator: ":", maxSplits: 1)
                         if parts.count == 2, let percent = Double(parts[0]) {
@@ -214,6 +277,16 @@ final class ArchiveViewModel: ObservableObject {
         }
     }
 
+    private static var helperRoot: URL {
+        let support = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/WhatsAppArchive", isDirectory: true)
+        if FileManager.default.fileExists(atPath: support.appendingPathComponent(".venv/bin/python").path) {
+            return support
+        }
+        // Development fallback while running the app directly from the repository.
+        return Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+    }
+
     private func refreshChats() async throws -> [ChatSummary] {
         try await withCheckedThrowingContinuation { continuation in
             reader.loadChats { result in
@@ -226,18 +299,23 @@ final class ArchiveViewModel: ObservableObject {
         _ pythonURL: URL,
         scriptURL: URL,
         arguments: [String],
+        inputData: Data? = nil,
         progress: ((String) -> Void)? = nil
     ) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
                 let output = Pipe()
+                let input = Pipe()
                 process.executableURL = pythonURL
                 process.arguments = ["-u", scriptURL.path] + arguments
                 process.standardOutput = output
                 process.standardError = output
+                process.standardInput = input
                 do {
                     try process.run()
+                    if let inputData { input.fileHandleForWriting.write(inputData) }
+                    try? input.fileHandleForWriting.close()
                     try? output.fileHandleForWriting.close()
                     var data = Data()
                     var lineBuffer = Data()
@@ -289,7 +367,16 @@ final class ArchiveViewModel: ObservableObject {
                 guard let self, self.searchText.trimmingCharacters(in: .whitespacesAndNewlines) == normalized else { return }
                 switch result {
                 case .success(let results):
-                    self.searchResults = results
+                    self.searchResults = results.map { result in
+                        let displayTitle = self.chats.first(where: { $0.sourceChatIDs.contains(result.chatID) })?.title ?? result.chatTitle
+                        return MessageSearchResult(
+                            id: result.id,
+                            chatID: result.chatID,
+                            chatTitle: displayTitle,
+                            sentAt: result.sentAt,
+                            snippet: result.snippet
+                        )
+                    }
                     self.errorMessage = nil
                 case .failure(let error):
                     self.errorMessage = error.localizedDescription
@@ -329,7 +416,7 @@ final class ArchiveViewModel: ObservableObject {
             errorMessage = "Chat-Zusammenführung konnte nicht gespeichert werden: \(error.localizedDescription)"
             return
         }
-        chats = Self.applying(savedMerges.merges, to: sourceChats)
+        chats = withAccountNames(Self.applying(savedMerges.merges, to: sourceChats))
         showMergeSheet = false
         if let mergedChat = chats.first(where: { $0.id == merge.id }) { select(mergedChat) }
     }
@@ -343,7 +430,7 @@ final class ArchiveViewModel: ObservableObject {
             errorMessage = "Zusammenführung konnte nicht aufgehoben werden: \(error.localizedDescription)"
             return
         }
-        chats = Self.applying(savedMerges.merges, to: sourceChats)
+        chats = withAccountNames(Self.applying(savedMerges.merges, to: sourceChats))
         if let originalChat = chats.first(where: { $0.id == chat.sourceChatIDs[0] }) {
             select(originalChat)
         }
@@ -366,6 +453,124 @@ final class ArchiveViewModel: ObservableObject {
         archiveURL.deletingLastPathComponent().appendingPathComponent("chat-merges.json")
     }
 
+    func hasCustomDisplayName(_ chat: ChatSummary) -> Bool {
+        savedChatNames.names[chat.id] != nil
+    }
+
+    func setChatDisplayName(_ chat: ChatSummary, name: String?) {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var updatedNames = savedChatNames
+        if trimmed.isEmpty {
+            updatedNames.names.removeValue(forKey: chat.id)
+        } else {
+            updatedNames.names[chat.id] = trimmed
+        }
+        do {
+            let directory = chatNamesURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try JSONEncoder().encode(updatedNames).write(to: chatNamesURL, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: chatNamesURL.path)
+            savedChatNames = updatedNames
+            chats = withAccountNames(Self.applying(savedMerges.merges, to: sourceChats))
+            if let selectedChat, let refreshed = chats.first(where: { $0.id == selectedChat.id }) {
+                self.selectedChat = refreshed
+            }
+            searchResults = searchResults.map { result in
+                let displayTitle = chats.first(where: { $0.sourceChatIDs.contains(result.chatID) })?.title ?? result.chatTitle
+                return MessageSearchResult(
+                    id: result.id,
+                    chatID: result.chatID,
+                    chatTitle: displayTitle,
+                    sentAt: result.sentAt,
+                    snippet: result.snippet
+                )
+            }
+        } catch {
+            errorMessage = "Chatname konnte nicht gespeichert werden: \(error.localizedDescription)"
+        }
+    }
+
+    private var chatNamesURL: URL {
+        archiveURL.deletingLastPathComponent().appendingPathComponent("chat-names.json")
+    }
+
+    private func readChatNames() -> SavedChatNames {
+        guard let data = try? Data(contentsOf: chatNamesURL) else { return SavedChatNames() }
+        return (try? JSONDecoder().decode(SavedChatNames.self, from: data)) ?? SavedChatNames()
+    }
+
+    func beginEditingAccountNames() {
+        accountNameDraft = Dictionary(uniqueKeysWithValues: accountChoices.map { ($0.id, $0.name) })
+        if !accountChoices.contains(where: { $0.id == defaultAccountID }) {
+            defaultAccountID = accountChoices.first(where: { $0.id == "primary" })?.id ?? accountChoices.first?.id ?? "primary"
+        }
+    }
+
+    func saveAccountNames() {
+        var names: [String: String] = [:]
+        for account in accountChoices {
+            let edited = (accountNameDraft[account.id] ?? account.name).trimmingCharacters(in: .whitespacesAndNewlines)
+            let defaultName = sourceChats.first(where: { $0.accountID == account.id })?.accountName ?? account.name
+            if !edited.isEmpty, edited != defaultName {
+                names[account.id] = edited
+            }
+        }
+        savedAccountNames.names = names
+        savedAccountNames.defaultAccountID = defaultAccountID
+        do {
+            let directory = accountNamesURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try JSONEncoder().encode(savedAccountNames).write(to: accountNamesURL, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: accountNamesURL.path)
+            chats = withAccountNames(Self.applying(savedMerges.merges, to: sourceChats))
+            applySavedDefaultAccount()
+            if let selectedChat, let refreshed = chats.first(where: { $0.id == selectedChat.id }) {
+                self.selectedChat = refreshed
+            }
+            if let selectedChat, selectedChat.accountID != "merged", selectedChat.accountID != selectedAccountID {
+                self.selectedChat = nil
+                messages = []
+            }
+        } catch {
+            errorMessage = "Kontonamen konnten nicht gespeichert werden: \(error.localizedDescription)"
+        }
+    }
+
+    private var accountNamesURL: URL {
+        archiveURL.deletingLastPathComponent().appendingPathComponent("account-names.json")
+    }
+
+    private func readAccountNames() -> SavedAccountNames {
+        guard let data = try? Data(contentsOf: accountNamesURL) else { return SavedAccountNames() }
+        return (try? JSONDecoder().decode(SavedAccountNames.self, from: data)) ?? SavedAccountNames()
+    }
+
+    private func applySavedDefaultAccount() {
+        let available = Set(accountChoices.map(\.id))
+        let storedDefault = savedAccountNames.defaultAccountID
+        let resolved = storedDefault.flatMap { available.contains($0) ? $0 : nil }
+            ?? (available.contains("primary") ? "primary" : accountChoices.first?.id)
+        if let resolved {
+            defaultAccountID = resolved
+            selectedAccountID = resolved
+        }
+    }
+
+    private func withAccountNames(_ chats: [ChatSummary]) -> [ChatSummary] {
+        chats.map { chat in
+            let title = savedChatNames.names[chat.id] ?? chat.title
+            let accountName = chat.accountID == "merged"
+                ? chat.accountName
+                : (savedAccountNames.names[chat.accountID].flatMap { $0.isEmpty ? nil : $0 } ?? chat.accountName)
+            guard title != chat.title || accountName != chat.accountName else { return chat }
+            return ChatSummary(
+                id: chat.id, title: title, jid: chat.jid, accountID: chat.accountID,
+                accountName: accountName, sessionType: chat.sessionType, messageCount: chat.messageCount,
+                latestMessageAt: chat.latestMessageAt, sourceChatIDs: chat.sourceChatIDs
+            )
+        }
+    }
+
     private static func applying(_ merges: [SavedChatMerge], to sourceChats: [ChatSummary]) -> [ChatSummary] {
         let chatsByID = Dictionary(uniqueKeysWithValues: sourceChats.map { ($0.id, $0) })
         var consumedIDs = Set<String>()
@@ -379,6 +584,8 @@ final class ArchiveViewModel: ObservableObject {
                 id: merge.id,
                 title: merge.title,
                 jid: members.map(\.jid).joined(separator: ", "),
+                accountID: Set(members.map(\.accountID)).count == 1 ? members.first?.accountID ?? "primary" : "merged",
+                accountName: Set(members.map(\.accountName)).count == 1 ? members.first?.accountName ?? "Hauptkonto" : "Kontenübergreifend",
                 sessionType: members.first?.sessionType,
                 messageCount: members.reduce(0) { $0 + $1.messageCount },
                 latestMessageAt: members.compactMap(\.latestMessageAt).max(),

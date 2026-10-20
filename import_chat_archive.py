@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
 import sys
@@ -23,10 +24,13 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS chats (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
-    jid TEXT NOT NULL UNIQUE,
+    jid TEXT NOT NULL,
+    account_id TEXT NOT NULL DEFAULT 'primary',
+    account_name TEXT NOT NULL DEFAULT 'Hauptkonto',
     session_type INTEGER,
     first_imported_at TEXT NOT NULL,
-    last_imported_at TEXT NOT NULL
+    last_imported_at TEXT NOT NULL,
+    UNIQUE(account_id, jid)
 );
 CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
@@ -40,12 +44,14 @@ CREATE TABLE IF NOT EXISTS messages (
     message_type INTEGER,
     is_from_me INTEGER,
     text TEXT,
+    poll_data TEXT,
     content_hash TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_chat_date ON messages(chat_id, sent_at, id);
 CREATE INDEX IF NOT EXISTS messages_sender ON messages(sender_jid);
 CREATE INDEX IF NOT EXISTS messages_source_row ON messages(source_row_id);
+CREATE INDEX IF NOT EXISTS messages_source_stanza_id ON messages(source_stanza_id);
 CREATE TABLE IF NOT EXISTS media_references (
     message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     source_media_row_id INTEGER NOT NULL,
@@ -95,6 +101,79 @@ def message_key(chat_id: str, stanza_id: str | None, row_id: int, *, duplicate_s
 def content_fingerprint(values: tuple[object, ...]) -> str:
     normalized = "\x1f".join("" if value is None else str(value) for value in values)
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def parse_poll_metadata(value: object) -> str | None:
+    """Extract only a poll question and its option labels from WhatsApp protobuf."""
+    if not isinstance(value, bytes) or not value:
+        return None
+
+    def varint(data: bytes, offset: int) -> tuple[int, int]:
+        result = shift = 0
+        while offset < len(data) and shift < 70:
+            byte = data[offset]
+            offset += 1
+            result |= (byte & 0x7F) << shift
+            if byte < 0x80:
+                return result, offset
+            shift += 7
+        raise ValueError("invalid protobuf varint")
+
+    def fields(data: bytes) -> list[tuple[int, int, object]]:
+        result = []
+        offset = 0
+        while offset < len(data):
+            tag, offset = varint(data, offset)
+            number, wire = tag >> 3, tag & 7
+            if number == 0:
+                raise ValueError("invalid protobuf field")
+            if wire == 0:
+                item, offset = varint(data, offset)
+            elif wire == 1:
+                item, offset = data[offset:offset + 8], offset + 8
+            elif wire == 2:
+                length, offset = varint(data, offset)
+                item, offset = data[offset:offset + length], offset + length
+            elif wire == 5:
+                item, offset = data[offset:offset + 4], offset + 4
+            else:
+                raise ValueError("unsupported protobuf wire type")
+            if offset > len(data):
+                raise ValueError("truncated protobuf field")
+            result.append((number, wire, item))
+        return result
+
+    def decoded_text(data: bytes) -> str | None:
+        try:
+            text = data.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            return None
+        return text if text and all(character.isprintable() for character in text) else None
+
+    try:
+        outer = fields(value)
+        payload = next(item for number, wire, item in outer if number == 8 and wire == 2)
+        poll_fields = fields(payload)
+        question = next(
+            decoded_text(item) for number, wire, item in poll_fields
+            if number == 2 and wire == 2 and decoded_text(item)
+        )
+        options = []
+        for number, wire, item in poll_fields:
+            if number != 3 or wire != 2:
+                continue
+            option_fields = fields(item)
+            label = next(
+                decoded_text(option_item) for option_number, option_wire, option_item in option_fields
+                if option_number == 1 and option_wire == 2 and decoded_text(option_item)
+            )
+            if label:
+                options.append(label)
+    except (StopIteration, ValueError, IndexError):
+        return None
+    if not question or len(options) < 2:
+        return None
+    return json.dumps({"question": question, "options": options}, ensure_ascii=False, separators=(",", ":"))
 
 
 def contact_key(value: object) -> str | None:
@@ -153,10 +232,12 @@ def main() -> int:
         source = candidates[-1]
     archive_path = Path(sys.argv[2]).expanduser() if len(sys.argv) > 2 else DEFAULT_ARCHIVE
     if len(sys.argv) > 3:
-        contacts_path = Path(sys.argv[3]).expanduser()
+        contacts_path = Path(sys.argv[3]).expanduser() if sys.argv[3] not in ("", "-") else None
     else:
         contacts_candidates = sorted(DEFAULT_CONTACTS.glob("ContactsV2-*.sqlite"), key=lambda path: path.stat().st_mtime)
         contacts_path = contacts_candidates[-1] if contacts_candidates else None
+    account_id = sys.argv[4] if len(sys.argv) > 4 else "primary"
+    account_name = sys.argv[5] if len(sys.argv) > 5 else ("Hauptkonto" if account_id == "primary" else "Zusatzkonto")
     source, archive_path = source.resolve(), archive_path.resolve()
     if not source.is_file():
         print(f"Quelldatenbank nicht gefunden: {source}", file=sys.stderr)
@@ -182,9 +263,30 @@ def main() -> int:
             raise RuntimeError("Die Quelldatenbank besteht die SQLite-Integritätsprüfung nicht.")
 
         archive_db.executescript(SCHEMA)
+        chat_columns = {row[1] for row in archive_db.execute("PRAGMA table_info(chats)")}
+        if "account_id" not in chat_columns:
+            archive_db.execute("PRAGMA foreign_keys = OFF")
+            archive_db.execute("BEGIN IMMEDIATE")
+            archive_db.execute(
+                "CREATE TABLE chats_new (id TEXT PRIMARY KEY,title TEXT NOT NULL,jid TEXT NOT NULL,"
+                "account_id TEXT NOT NULL DEFAULT 'primary',account_name TEXT NOT NULL DEFAULT 'Hauptkonto',"
+                "session_type INTEGER,first_imported_at TEXT NOT NULL,last_imported_at TEXT NOT NULL,UNIQUE(account_id,jid))"
+            )
+            archive_db.execute(
+                "INSERT INTO chats_new(id,title,jid,session_type,first_imported_at,last_imported_at) "
+                "SELECT id,title,jid,session_type,first_imported_at,last_imported_at FROM chats"
+            )
+            archive_db.execute("DROP TABLE chats")
+            archive_db.execute("ALTER TABLE chats_new RENAME TO chats")
+            archive_db.commit()
+            archive_db.execute("PRAGMA foreign_keys = ON")
+        elif "account_name" not in chat_columns:
+            archive_db.execute("ALTER TABLE chats ADD COLUMN account_name TEXT NOT NULL DEFAULT 'Hauptkonto'")
         message_columns = {row[1] for row in archive_db.execute("PRAGMA table_info(messages)")}
         if "sender_name" not in message_columns:
             archive_db.execute("ALTER TABLE messages ADD COLUMN sender_name TEXT")
+        if "poll_data" not in message_columns:
+            archive_db.execute("ALTER TABLE messages ADD COLUMN poll_data TEXT")
         archive_db.execute("PRAGMA journal_mode = WAL")
         archive_db.execute("PRAGMA synchronous = FULL")
         expected_chats = source_db.execute("SELECT count(*) FROM ZWACHATSESSION").fetchone()[0]
@@ -200,16 +302,18 @@ def main() -> int:
             if jid in seen_jids:
                 raise RuntimeError("Doppelte Chat-Kennung im Quellexport; Import sicherheitshalber abgebrochen.")
             seen_jids.add(jid)
-            chat_id = hashlib.sha256(jid.encode("utf-8")).hexdigest()
+            chat_key = jid if account_id == "primary" else f"{account_id}\0{jid}"
+            chat_id = hashlib.sha256(chat_key.encode("utf-8")).hexdigest()
             title = text_or_none(title_value) or jid
             chat_ids[int(row_id)] = (chat_id, jid, title, session_type)
 
+        fingerprint = hashlib.sha256(f"{account_id}\0{fingerprint}".encode("utf-8")).hexdigest()
         prior_run = archive_db.execute(
             "SELECT 1 FROM import_runs WHERE source_fingerprint = ?", (fingerprint,)
         ).fetchone()
         current_counts = (
-            archive_db.execute("SELECT count(*) FROM chats").fetchone()[0],
-            archive_db.execute("SELECT count(*) FROM messages").fetchone()[0],
+            archive_db.execute("SELECT count(*) FROM chats WHERE account_id=?", (account_id,)).fetchone()[0],
+            archive_db.execute("SELECT count(*) FROM messages m JOIN chats c ON c.id=m.chat_id WHERE c.account_id=?", (account_id,)).fetchone()[0],
         )
         if prior_run and current_counts == (expected_chats, expected_messages):
             archive_db.execute("BEGIN IMMEDIATE")
@@ -217,21 +321,27 @@ def main() -> int:
                 "DELETE FROM media_references WHERE local_path IS NULL OR trim(local_path) = ''"
             )
             archive_db.executemany(
-                "UPDATE chats SET title = ?, session_type = ?, last_imported_at = ? WHERE id = ?",
-                [(title, session_type, datetime.now(timezone.utc).isoformat(timespec="seconds"), chat_id)
+                "UPDATE chats SET title = ?, account_name=?, session_type = ?, last_imported_at = ? WHERE id = ?",
+                [(title, account_name, session_type, datetime.now(timezone.utc).isoformat(timespec="seconds"), chat_id)
                  for chat_id, _jid, title, session_type in chat_ids.values()],
             )
             sender_rows = source_db.execute(
-                "SELECT m.Z_PK,g.ZMEMBERJID,g.ZFIRSTNAME,g.ZCONTACTNAME "
+                "SELECT m.Z_PK,g.ZMEMBERJID,g.ZFIRSTNAME,g.ZCONTACTNAME,m.ZMESSAGETYPE,i.ZRECEIPTINFO "
                 "FROM ZWAMESSAGE AS m LEFT JOIN ZWAGROUPMEMBER AS g ON g.Z_PK=m.ZGROUPMEMBER"
+                " LEFT JOIN ZWAMESSAGEINFO AS i ON i.Z_PK=m.ZMESSAGEINFO"
             )
-            archive_db.executemany(
-                "UPDATE messages SET sender_name=? WHERE source_row_id=? "
-                "AND COALESCE(sender_name,'') != COALESCE(?,'')",
-                ((name, row_id, name) for row_id, jid, first_name, member_name in sender_rows
-                 for name in [resolved_sender_name(jid, first_name, member_name, contact_names)]),
-            )
+            for row_id, jid, first_name, member_name, message_type, receipt_info in sender_rows:
+                name = resolved_sender_name(jid, first_name, member_name, contact_names)
+                poll_data = parse_poll_metadata(receipt_info) if message_type == 46 else None
+                archive_db.execute(
+                    "UPDATE messages SET sender_name=?,poll_data=? WHERE source_row_id=? "
+                    "AND chat_id IN (SELECT id FROM chats WHERE account_id=?) "
+                    "AND (COALESCE(sender_name,'') != COALESCE(?,'') OR COALESCE(poll_data,'') != COALESCE(?,'') )",
+                    (name, poll_data, row_id, account_id, name, poll_data),
+                )
             archive_db.commit()
+            archive_db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            archive_db.execute("PRAGMA journal_mode = DELETE")
             print("Nachrichten waren bereits importiert; Chat-Titel und Absendernamen wurden abgeglichen.")
             return 0
 
@@ -253,8 +363,9 @@ def main() -> int:
         cursor = source_db.execute(
             "SELECT m.Z_PK, m.ZSTANZAID, m.ZCHATSESSION, m.ZFROMJID, "
             "m.ZMESSAGEDATE, m.ZSENTDATE, m.ZMESSAGETYPE, m.ZISFROMME, "
-            "m.ZTEXT, m.ZMEDIAITEM, g.ZMEMBERJID, g.ZFIRSTNAME, g.ZCONTACTNAME "
+            "m.ZTEXT, m.ZMEDIAITEM, g.ZMEMBERJID, g.ZFIRSTNAME, g.ZCONTACTNAME, i.ZRECEIPTINFO "
             "FROM ZWAMESSAGE AS m LEFT JOIN ZWAGROUPMEMBER AS g ON g.Z_PK=m.ZGROUPMEMBER "
+            "LEFT JOIN ZWAMESSAGEINFO AS i ON i.Z_PK=m.ZMESSAGEINFO "
             "ORDER BY m.Z_PK"
         )
         archive_db.execute("BEGIN IMMEDIATE")
@@ -264,15 +375,15 @@ def main() -> int:
         # Include chats with no message rows as well as active conversations.
         for chat_id, jid, title, session_type in chat_ids.values():
             archive_db.execute(
-                "INSERT INTO chats(id,title,jid,session_type,first_imported_at,last_imported_at) "
-                "VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                "title=excluded.title,session_type=excluded.session_type,last_imported_at=excluded.last_imported_at",
-                (chat_id, title, jid, session_type, imported_at, imported_at),
+                "INSERT INTO chats(id,title,jid,account_id,account_name,session_type,first_imported_at,last_imported_at) "
+                "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "title=excluded.title,account_name=excluded.account_name,session_type=excluded.session_type,last_imported_at=excluded.last_imported_at",
+                (chat_id, title, jid, account_id, account_name, session_type, imported_at, imported_at),
             )
         chats_done = len(chat_ids)
         for row in cursor:
             (row_id, stanza_value, source_chat_id, sender_value, date_value, sent_value,
-             type_value, from_me, body_value, media_id, member_jid, member_first_name, member_name) = row
+             type_value, from_me, body_value, media_id, member_jid, member_first_name, member_name, receipt_info) = row
             chat = chat_ids.get(int(source_chat_id)) if source_chat_id is not None else None
             if chat is None:
                 # Do not silently discard a row whose chat relationship is broken.
@@ -288,8 +399,9 @@ def main() -> int:
             msg_id = message_key(chat_id, stanza_id, int(row_id), duplicate_stanza=is_duplicate_stanza)
             sender = text_or_none(sender_value)
             sender_name = resolved_sender_name(member_jid, member_first_name, member_name, contact_names)
+            poll_data = parse_poll_metadata(receipt_info) if type_value == 46 else None
             content_hash = content_fingerprint(
-                (chat_id, stanza_id, sender, source_date, type_value, from_me, text_value, media_id)
+                (chat_id, stanza_id, sender, source_date, type_value, from_me, text_value, media_id, poll_data)
             )
 
             if is_duplicate_stanza:
@@ -297,18 +409,20 @@ def main() -> int:
                 archive_db.execute("DELETE FROM messages WHERE id = ?", (old_id,))
             archive_db.execute(
                 "INSERT INTO messages(id,chat_id,source_stanza_id,source_row_id,sender_jid,sender_name,sent_at,source_date,"
-                "message_type,is_from_me,text,content_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "message_type,is_from_me,text,poll_data,content_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(id) DO UPDATE SET sender_jid=excluded.sender_jid,sender_name=excluded.sender_name,sent_at=excluded.sent_at,"
                 "source_date=excluded.source_date,message_type=excluded.message_type,is_from_me=excluded.is_from_me,"
-                "text=excluded.text,content_hash=excluded.content_hash,updated_at=excluded.updated_at "
+                "text=excluded.text,poll_data=excluded.poll_data,content_hash=excluded.content_hash,updated_at=excluded.updated_at "
                 "WHERE messages.content_hash != excluded.content_hash "
                 "OR COALESCE(messages.sender_name,'') != COALESCE(excluded.sender_name,'')",
                 (msg_id, chat_id, stanza_id, int(row_id), sender, sender_name, sent_at or sent_date, source_date,
-                 type_value, from_me, text_value, content_hash, imported_at),
+                 type_value, from_me, text_value, poll_data, content_hash, imported_at),
             )
             if media_id is not None and int(media_id) in media_by_id:
                 media_path, media_size, media_title = media_by_id[int(media_id)]
                 if media_path:
+                    if account_id != "primary":
+                        media_path = f"Media/{account_id}/" + media_path.removeprefix("Media/")
                     archive_db.execute(
                         "INSERT INTO media_references(message_id,source_media_row_id,local_path,file_size,title) "
                         "VALUES(?,?,?,?,?) ON CONFLICT(message_id,source_media_row_id) DO UPDATE SET "
@@ -329,6 +443,8 @@ def main() -> int:
             (fingerprint, source.name, imported_at, chats_done, messages_done, media_done),
         )
         archive_db.commit()
+        archive_db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        archive_db.execute("PRAGMA journal_mode = DELETE")
         print("Import abgeschlossen.")
         print(f"Chats: {chats_done:,}; Nachrichten verarbeitet: {messages_done:,}; Medienverweise: {media_done:,}")
         print(f"Archiv: {archive_path}")
@@ -336,6 +452,11 @@ def main() -> int:
         return 0
     except Exception as error:
         archive_db.rollback()
+        try:
+            archive_db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            archive_db.execute("PRAGMA journal_mode = DELETE")
+        except sqlite3.Error:
+            pass
         print(f"Import fehlgeschlagen; laufende Transaktion zurückgerollt: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
     finally:

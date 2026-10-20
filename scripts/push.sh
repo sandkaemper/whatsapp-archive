@@ -27,6 +27,13 @@ if [ "$AHEAD" -eq 0 ]; then
     exit 0
 fi
 
+PYTHON_BIN="$PROJECT_DIR/.venv/bin/python"
+if [ ! -x "$PYTHON_BIN" ]; then
+    PYTHON_BIN=python3
+fi
+"$PYTHON_BIN" -m unittest discover -s tests -v
+swift build -c release --product whatsapp-archive
+
 LAST_SUBJECT=$(git log -1 --format=%s)
 case "$LAST_SUBJECT" in
     "chore(release): v"*)

@@ -5,6 +5,9 @@ import UniformTypeIdentifiers
 
 struct ArchiveView: View {
     @StateObject private var model = ArchiveViewModel()
+    @State private var chatToRename: ChatSummary?
+    @State private var chatNameDraft = ""
+    @State private var showRenameChat = false
 
     var body: some View {
         NavigationSplitView {
@@ -20,6 +23,18 @@ struct ArchiveView: View {
                     .font(.headline)
             }
         }
+        .alert("Anzeigenamen ändern", isPresented: $showRenameChat) {
+            TextField("Anzeigename", text: $chatNameDraft)
+            Button("Abbrechen", role: .cancel) { chatToRename = nil }
+            Button("Sichern") {
+                if let chatToRename {
+                    model.setChatDisplayName(chatToRename, name: chatNameDraft)
+                }
+                chatToRename = nil
+            }
+        } message: {
+            Text("Der Name wird lokal gespeichert und bleibt bei späteren Backup-Importen erhalten.")
+        }
         .alert("Backup einlesen", isPresented: $model.showBackupImportResult) {
             Button("OK", role: .cancel) { }
         } message: {
@@ -32,9 +47,13 @@ struct ArchiveView: View {
         }
         .alert("Archiv wiederherstellen?", isPresented: $model.showRestoreConfirmation) {
             Button("Abbrechen", role: .cancel) { }
-            Button("Wiederherstellen", role: .destructive) { model.restoreArchiveBackup() }
+            Button("Weiter", role: .destructive) {
+                if let password = requestArchivePassword(confirm: false) {
+                    model.restoreArchiveBackup(password: password)
+                }
+            }
         } message: {
-            Text("Die aktuelle Archivdatenbank, Medien und Chat-Zusammenführungen werden durch den Stand der Sicherung ersetzt.")
+            Text("Die aktuelle Archivdatenbank, Medien, Chat-Zusammenführungen und eigene Chatnamen werden durch den Stand der Sicherung ersetzt.")
         }
         .sheet(isPresented: $model.showMergeSheet) {
             if let selectedChat = model.selectedChat {
@@ -45,6 +64,9 @@ struct ArchiveView: View {
                     model.mergeChats(selectedChat, with: otherChat, title: title)
                 }
             }
+        }
+        .sheet(isPresented: $model.showSettings) {
+            settingsSheet
         }
     }
 
@@ -70,7 +92,10 @@ struct ArchiveView: View {
         panel.title = "Archiv sichern"
         panel.nameFieldStringValue = "WhatsAppArchive-\(Date.now.formatted(.iso8601.year().month().day())).zip"
         panel.allowedContentTypes = [.zip]
-        if panel.runModal() == .OK, let url = panel.url { model.createArchiveBackup(at: url) }
+        if panel.runModal() == .OK, let url = panel.url,
+           let password = requestArchivePassword(confirm: true) {
+            model.createArchiveBackup(at: url, password: password)
+        }
     }
 
     private func chooseArchiveRestore() {
@@ -81,6 +106,56 @@ struct ArchiveView: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url { model.requestArchiveRestore(from: url) }
+    }
+
+    private func requestArchivePassword(confirm: Bool) -> String? {
+        let fieldWidth: CGFloat = 360
+        let fieldHeight: CGFloat = 28
+        let passwordField = NSSecureTextField(frame: NSRect(x: 0, y: confirm ? 34 : 0, width: fieldWidth, height: fieldHeight))
+        passwordField.placeholderString = "Mindestens 8 Zeichen"
+        let fields = [passwordField]
+        var confirmationField: NSSecureTextField?
+        if confirm {
+            let second = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: fieldWidth, height: fieldHeight))
+            second.placeholderString = "Passwort wiederholen"
+            confirmationField = second
+        }
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: fieldWidth, height: confirm ? 62 : fieldHeight))
+        for field in fields + (confirmationField.map { [$0] } ?? []) {
+            field.isBezeled = true
+            field.isBordered = true
+            field.drawsBackground = true
+            field.backgroundColor = .textBackgroundColor
+            accessory.addSubview(field)
+        }
+        let alert = NSAlert()
+        alert.messageText = confirm ? "Sicherungs-Passwort festlegen" : "Sicherungs-Passwort eingeben"
+        alert.informativeText = confirm
+            ? "Die ZIP-Sicherung wird mit AES-256 verschlüsselt. Das Passwort wird nicht gespeichert."
+            : "Gib das Passwort ein, mit dem diese ZIP-Sicherung erstellt wurde."
+        alert.accessoryView = accessory
+        alert.addButton(withTitle: confirm ? "Sichern" : "Entschlüsseln")
+        alert.addButton(withTitle: "Abbrechen")
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let password = passwordField.stringValue
+        guard password.count >= 8,
+              !password.contains("\n"), !password.contains("\r") else {
+            showPasswordNotice("Das Passwort muss mindestens 8 Zeichen enthalten und darf keinen Zeilenumbruch enthalten.")
+            return nil
+        }
+        if let confirmationField, confirmationField.stringValue != password {
+            showPasswordNotice("Die Passwörter stimmen nicht überein.")
+            return nil
+        }
+        return password
+    }
+
+    private func showPasswordNotice(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "Passwort nicht akzeptiert"
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     private var sidebar: some View {
@@ -106,37 +181,25 @@ struct ArchiveView: View {
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 9))
             .padding(12)
 
-            Button(action: chooseBackupFolder) {
-                HStack(spacing: 8) {
-                    if model.isImportingBackup {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "iphone.and.arrow.down")
+            if model.accountChoices.count > 1 {
+                Picker("WhatsApp-Konto", selection: $model.selectedAccountID) {
+                    ForEach(model.accountChoices, id: \.id) { account in
+                        Text(account.name).tag(account.id)
                     }
-                    Text(model.isImportingBackup ? model.backupImportStatus : "Backup einlesen")
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .pickerStyle(.menu)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.green)
-            .disabled(model.isImportingBackup)
-            .help("Ein neues verschlüsseltes iOS-Backup ins lokale Archiv übernehmen")
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
 
-            HStack(spacing: 8) {
-                Button("Archiv sichern", systemImage: "archivebox") { saveArchiveBackup() }
-                    .frame(maxWidth: .infinity)
-                Button("Wiederherstellen", systemImage: "arrow.counterclockwise") { chooseArchiveRestore() }
-                    .frame(maxWidth: .infinity)
+            Button {
+                model.beginEditingAccountNames()
+                model.showSettings = true
+            } label: {
+                Label("Einstellungen", systemImage: "gearshape")
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(model.isImportingBackup)
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
 
@@ -175,27 +238,115 @@ struct ArchiveView: View {
         .background(.regularMaterial)
     }
 
+    private var settingsSheet: some View {
+        NavigationStack {
+            Form {
+                Section("Backup und Archiv") {
+                    Button(action: { closeSettingsThen(chooseBackupFolder) }) {
+                        Label(model.isImportingBackup ? model.backupImportStatus : "Backup einlesen", systemImage: "iphone.and.arrow.down")
+                    }
+                    .disabled(model.isImportingBackup)
+                    .help("Ein neues iOS-Backup ins lokale Archiv übernehmen")
+
+                    Button("Archiv sichern", systemImage: "archivebox") {
+                        closeSettingsThen(saveArchiveBackup)
+                    }
+                        .disabled(model.isImportingBackup)
+                    Button("Wiederherstellen", systemImage: "arrow.counterclockwise") {
+                        closeSettingsThen(chooseArchiveRestore)
+                    }
+                        .disabled(model.isImportingBackup)
+
+                    if model.isPerformingArchiveOperation || (model.isImportingBackup && !model.isPerformingArchiveOperation) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(model.backupImportStatus).font(.caption).foregroundStyle(.secondary)
+                            if model.isPerformingArchiveOperation {
+                                ProgressView(value: model.archiveOperationProgress)
+                                Text("\(Int(model.archiveOperationProgress * 100)) %")
+                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            } else {
+                                ProgressView()
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
+                Section("WhatsApp-Konten") {
+                    if model.accountChoices.isEmpty {
+                        Text("Konten werden nach dem ersten Backup-Import hier angezeigt.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker("Standardkonto", selection: $model.defaultAccountID) {
+                            ForEach(model.accountChoices, id: \.id) { account in
+                                Text(account.name).tag(account.id)
+                            }
+                        }
+                        ForEach(model.accountChoices, id: \.id) { account in
+                            TextField(account.name, text: Binding(
+                                get: { model.accountNameDraft[account.id] ?? account.name },
+                                set: { model.accountNameDraft[account.id] = $0 }
+                            ))
+                            .accessibilityLabel("Name für \(account.name)")
+                        }
+                        Button("Einstellungen speichern", systemImage: "checkmark") {
+                            model.saveAccountNames()
+                        }
+                    }
+                    Text("Das Standardkonto wird beim Start und nach jedem Backup-Import angezeigt. Eigene Namen bleiben bei späteren Importen erhalten.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Einstellungen")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Fertig") { model.showSettings = false }
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .frame(width: 520, height: 480)
+    }
+
+    private func closeSettingsThen(_ action: @escaping () -> Void) {
+        model.showSettings = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: action)
+    }
+
     private var chatList: some View {
         List(selection: Binding(
             get: { model.selectedChat?.id },
             set: { id in
-                if let id, let chat = model.chats.first(where: { $0.id == id }) { model.select(chat) }
+                if let id, let chat = model.visibleChats.first(where: { $0.id == id }) { model.select(chat) }
             }
         )) {
-            ForEach(model.chats) { chat in
+            ForEach(model.visibleChats) { chat in
                 ChatRow(chat: chat)
                     .tag(chat.id)
                     .contentShape(Rectangle())
+                    .contextMenu {
+                        Button("Anzeigenamen ändern", systemImage: "pencil") {
+                            chatToRename = chat
+                            chatNameDraft = chat.title
+                            showRenameChat = true
+                        }
+                        if model.hasCustomDisplayName(chat) {
+                            Button("Originalnamen wiederherstellen", systemImage: "arrow.uturn.backward") {
+                                model.setChatDisplayName(chat, name: nil)
+                            }
+                        }
+                    }
             }
         }
         .listStyle(.sidebar)
         .overlay {
             if model.isLoadingChats {
                 ProgressView("Chats werden geladen …")
-            } else if model.chats.isEmpty && model.errorMessage != nil {
+            } else if model.visibleChats.isEmpty && model.errorMessage != nil {
                 ContentUnavailableView("Archiv nicht verfügbar", systemImage: "externaldrive.badge.exclamationmark", description: Text(model.errorMessage ?? ""))
                     .padding()
-            } else if model.chats.isEmpty {
+            } else if model.visibleChats.isEmpty {
                 ContentUnavailableView("Keine Chats gefunden", systemImage: "bubble.left", description: Text("Das Archiv enthält noch keine Chats."))
                     .padding()
             }
@@ -355,7 +506,7 @@ private struct ConversationView: View {
                         LazyVStack(spacing: 9) {
                             Button("Ältere Nachrichten laden") { model.loadOlderMessages() }
                                 .buttonStyle(.bordered).padding(.vertical, 8)
-                            ForEach(model.messages) { message in
+                            ForEach(model.messages.filter { !$0.isProtobufOnlyContainer }) { message in
                                 MessageBubble(message: message, chatTitle: chat.title,
                                               isGroupChat: chat.sessionType == 1 || chat.sessionType == 5,
                                               highlighted: message.id == model.highlightedMessageID,
@@ -509,6 +660,7 @@ private struct MessageBubble: View {
 
     private var alignment: HorizontalAlignment { message.isFromMe ? .trailing : .leading }
     private var bubbleColor: Color { message.isFromMe ? Color.green.opacity(0.17) : Color(nsColor: .controlBackgroundColor) }
+    private var visibleMedia: [ArchivedMedia] { message.media.filter { !$0.isProtobuf } }
 
     var body: some View {
         HStack {
@@ -519,17 +671,23 @@ private struct MessageBubble: View {
                         Text(sender).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
-                if let text = message.text, !text.isEmpty {
+                if message.messageType == 46 {
+                    pollCard
+                } else if let text = message.text, !text.isEmpty {
                     Text(text)
                         .font(.body).textSelection(.enabled).frame(maxWidth: 620, alignment: .leading)
-                } else if message.media.isEmpty {
+                } else if visibleMedia.isEmpty && message.media.isEmpty {
                     Text(fallbackText)
                         .font(.body).textSelection(.enabled).frame(maxWidth: 620, alignment: .leading)
                 }
-                ForEach(message.media) { attachment in
+                ForEach(visibleMedia) { attachment in
                     let fileURL = attachment.fileURL
                     let isAvailable = fileURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-                    if isAvailable, let fileURL, attachment.isImage {
+                    if attachment.isVoiceMessage {
+                        VoiceMessageCard(isAvailable: isAvailable) {
+                            if isAvailable, let fileURL { onOpenAttachment(fileURL) }
+                        }
+                    } else if isAvailable, let fileURL, attachment.isImage {
                         ImageAttachmentPreview(url: fileURL, onOpen: onOpenAttachment)
                     } else {
                         Button {
@@ -548,8 +706,8 @@ private struct MessageBubble: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    if !message.media.isEmpty {
-                        Label("\(message.media.count) \(message.media.count == 1 ? "Anhang" : "Anhänge")", systemImage: "paperclip")
+                    if !visibleMedia.isEmpty {
+                        Label("\(visibleMedia.count) \(visibleMedia.count == 1 ? "Anhang" : "Anhänge")", systemImage: "paperclip")
                     }
                     if let date = message.sentAt {
                         Text(date.formatted(date: .abbreviated, time: .shortened))
@@ -569,9 +727,75 @@ private struct MessageBubble: View {
     }
 
     private var fallbackText: String {
-        if message.messageType == 10 { return isGroupChat ? "Gruppenereignis" : "WhatsApp-Anruf" }
+        if message.messageType == 10 { return isGroupChat ? "Gruppenereignis" : "Ereignis (Typ 10)" }
         if let type = message.messageType { return "Nachricht oder Ereignis (Typ \(type))" }
         return "Nachricht ohne Text"
+    }
+
+    private var pollCard: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label("Umfrage", systemImage: "chart.bar.xaxis")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            if let poll = message.poll {
+                Text(poll.question).font(.body.weight(.medium)).textSelection(.enabled)
+                ForEach(Array(poll.options.enumerated()), id: \.offset) { _, option in
+                    HStack(spacing: 8) {
+                        Image(systemName: "circle").foregroundStyle(.secondary)
+                        Text(option).textSelection(.enabled)
+                    }
+                    .font(.callout)
+                }
+            } else {
+                Text("Umfrage – Details werden nicht angezeigt")
+                    .font(.body).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: 620, alignment: .leading)
+    }
+}
+
+private struct VoiceMessageCard: View {
+    let isAvailable: Bool
+    let onOpen: () -> Void
+
+    private let waveformHeights: [CGFloat] = [8, 14, 10, 20, 13, 25, 17, 11, 22, 15, 27, 12, 19, 9, 24, 16, 11, 21, 14, 26, 10, 18, 12, 22]
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 10) {
+                Image(systemName: isAvailable ? "play.fill" : "waveform")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(isAvailable ? Color.green : Color.secondary)
+                    .frame(width: 34, height: 34)
+                    .background(Color.green.opacity(0.13), in: Circle())
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(isAvailable ? "Sprachnachricht" : "Sprachnachricht (nicht im Backup)")
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                    HStack(spacing: 2) {
+                        ForEach(Array(waveformHeights.enumerated()), id: \.offset) { _, height in
+                            Capsule()
+                                .fill(Color.green.opacity(isAvailable ? 0.8 : 0.35))
+                                .frame(width: 3, height: height)
+                        }
+                        Text("  \(isAvailable ? "Audio öffnen" : "nicht verfügbar")")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(height: 27)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .frame(width: 290, alignment: .leading)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 11))
+            .contentShape(RoundedRectangle(cornerRadius: 11))
+        }
+        .buttonStyle(.plain)
+        .disabled(!isAvailable)
+        .help(isAvailable ? "Sprachnachricht in der zugeordneten App öffnen" : "Diese Audiodatei ist nicht im Backup vorhanden")
     }
 }
 

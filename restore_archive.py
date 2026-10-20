@@ -7,12 +7,12 @@ import hashlib
 import json
 import os
 import shutil
-import shutil
 import sqlite3
 import sys
 import tempfile
-import zipfile
 from pathlib import Path, PurePosixPath
+
+import pyzipper
 
 ROOT = Path.home() / "Documents/WhatsAppArchive"
 ALLOWED_PREFIXES = ("Archive/", "Media/")
@@ -29,11 +29,27 @@ def main() -> int:
     source = Path(sys.argv[1]).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(f"Sicherung nicht gefunden: {source}")
-    with zipfile.ZipFile(source) as archive:
+    password = sys.stdin.buffer.readline().rstrip(b"\r\n")
+    if not password:
+        raise ValueError("Kein Sicherungspasswort eingegeben.")
+    with pyzipper.AESZipFile(source) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)):
             raise ValueError("Sicherung enthält doppelte Dateipfade.")
-        manifest = json.loads(archive.read("manifest.json"))
+        if not archive.comment:
+            raise ValueError("Die ZIP ist nicht passwortgeschützt oder hat ein unbekanntes Format.")
+        keyinfo = json.loads(archive.comment)
+        if keyinfo.get("kdf") != "pbkdf2-sha256" or not 100_000 <= int(keyinfo.get("rounds", 0)) <= 2_000_000:
+            raise ValueError("Ungültige Schlüsselableitung in der Sicherung.")
+        salt = bytes.fromhex(keyinfo["salt"])
+        if len(salt) != 16:
+            raise ValueError("Ungültiger Passwort-Salt in der Sicherung.")
+        zip_password = hashlib.pbkdf2_hmac("sha256", password, salt, int(keyinfo["rounds"])).hex().encode("ascii")
+        archive.setpassword(zip_password)
+        try:
+            manifest = json.loads(archive.read("manifest.json"))
+        except RuntimeError as error:
+            raise ValueError("Das Passwort stimmt nicht oder die ZIP-Sicherung ist beschädigt.") from error
         if manifest.get("format") != 1 or REQUIRED_DB not in manifest.get("sha256", {}):
             raise ValueError("Unbekanntes Sicherungsformat oder Archivdatenbank fehlt.")
         payload = set(manifest["sha256"])
@@ -45,9 +61,12 @@ def main() -> int:
             if relative.is_absolute() or ".." in relative.parts or not name.startswith(ALLOWED_PREFIXES):
                 raise ValueError(f"Ungültiger Sicherungspfad: {name}")
             digest_builder = hashlib.sha256()
-            with archive.open(name) as item:
-                for block in iter(lambda: item.read(1024 * 1024), b""):
-                    digest_builder.update(block)
+            try:
+                with archive.open(name) as item:
+                    for block in iter(lambda: item.read(1024 * 1024), b""):
+                        digest_builder.update(block)
+            except RuntimeError as error:
+                raise ValueError("Das Passwort stimmt nicht oder die ZIP-Sicherung ist beschädigt.") from error
             digest = digest_builder.hexdigest()
             if digest != manifest["sha256"][name]:
                 raise ValueError(f"Prüfsumme stimmt nicht: {name}")
@@ -57,8 +76,11 @@ def main() -> int:
             for index, name in enumerate(sorted(payload), start=1):
                 destination = stage / name
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(name) as item, destination.open("wb") as output:
-                    shutil.copyfileobj(item, output, length=1024 * 1024)
+                try:
+                    with archive.open(name) as item, destination.open("wb") as output:
+                        shutil.copyfileobj(item, output, length=1024 * 1024)
+                except RuntimeError as error:
+                    raise ValueError("Das Passwort stimmt nicht oder die ZIP-Sicherung ist beschädigt.") from error
                 os.chmod(destination, 0o600)
                 progress(45 + int(index / total * 45), f"Dateien werden entpackt ({index}/{total})")
             database_path = stage / REQUIRED_DB
@@ -78,7 +100,12 @@ def main() -> int:
             media_root = ROOT / "Media"
             old_dir = Path(temp) / "previous"
             old_dir.mkdir()
-            targets = [archive_dir / "whatsapp-archive.sqlite", archive_dir / "chat-merges.json", media_root]
+            targets = [
+                archive_dir / "whatsapp-archive.sqlite",
+                archive_dir / "chat-merges.json",
+                archive_dir / "chat-names.json",
+                media_root,
+            ]
             moved_old: list[tuple[Path, Path]] = []
             installed: list[Path] = []
             try:
@@ -88,7 +115,11 @@ def main() -> int:
                         old = old_dir / str(index)
                         target.replace(old)
                         moved_old.append((old, target))
-                for relative, target in ((REQUIRED_DB, targets[0]), ("Archive/chat-merges.json", targets[1])):
+                for relative, target in (
+                    (REQUIRED_DB, targets[0]),
+                    ("Archive/chat-merges.json", targets[1]),
+                    ("Archive/chat-names.json", targets[2]),
+                ):
                     staged = stage / relative
                     if staged.exists():
                         staged.replace(target)
@@ -109,7 +140,7 @@ def main() -> int:
                 raise
     progress(100, "Wiederherstellung abgeschlossen")
     print(f"Archiv wiederhergestellt aus: {source}")
-    print("Datenbank, Medien und Chat-Zusammenführungen wurden geprüft und übernommen.")
+    print("Datenbank, Medien, Chat-Zusammenführungen und eigene Chatnamen wurden geprüft und übernommen.")
     return 0
 
 

@@ -11,3 +11,5 @@ __pycache__/
 *.key
 *.pem
 *.p12
+
+.DS_Store
