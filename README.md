@@ -1,6 +1,6 @@
 # WhatsAppArchive
 
-**Wichtige Chats und geteilte Medien können über Jahre viel Speicherplatz auf dem iPhone belegen. Wird der Speicher knapp, bedeutet mehr Platz oft ein teureres Gerät. WhatsAppArchive bringt deinen Verlauf auf den Mac: Dort kannst du ihn lokal aufbewahren, durchsuchen und später wieder nachlesen – auch wenn du ältere Chats auf dem iPhone löschst.**
+**Wichtige Chats und geteilte Medien können über Jahre viel Speicherplatz auf dem iPhone belegen. Wird der Speicher knapp, bedeutet mehr Platz oft ein teureres Gerät. WhatsAppArchive bringt deinen Verlauf auf den Mac: Dort kannst du ihn lokal aufbewahren, durchsuchen und später wieder nachlesen – auch wenn du ältere Chats auf dem iPhone löschst. Mit jedem neuen Backup wächst das Archiv inkrementell weiter; bereits importierte Nachrichten werden nicht doppelt angelegt.**
 
 WhatsAppArchive ist eine lokale macOS-App zum Einlesen und Durchsuchen von WhatsApp-Nachrichten aus einem verschlüsselten iOS-Finder-Backup. Die App verändert weder das Backup noch WhatsApp auf dem iPhone und löscht dort keine Chats. So entscheidest du selbst, wann du das iPhone entlastest; dein importiertes Archiv bleibt auf dem Mac erhalten.
 
