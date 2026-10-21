@@ -573,6 +573,9 @@ private struct ConversationView: View {
         .onChange(of: chat.id) { _, _ in
             if model.selectedChat?.id != chat.id { model.select(chat) }
         }
+        .onChange(of: model.dateFilterStart) { _, newStartDate in
+            model.dateFilterEnd = newStartDate
+        }
     }
 }
 
