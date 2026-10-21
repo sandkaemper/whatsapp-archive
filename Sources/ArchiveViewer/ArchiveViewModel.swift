@@ -38,6 +38,7 @@ final class ArchiveViewModel: ObservableObject {
     @Published var highlightedMessageID: String?
     @Published var isImportingBackup = false
     @Published var backupImportStatus = ""
+    @Published private(set) var backupImportProgress = 0.0
     @Published var backupImportResult = ""
     @Published var showBackupImportResult = false
     @Published var showMergeSheet = false
@@ -48,10 +49,13 @@ final class ArchiveViewModel: ObservableObject {
     @Published private(set) var archiveOperationProgress = 0.0
     @Published var archiveOperationMessage = ""
     @Published var showArchiveOperationResult = false
+    @Published private(set) var archiveStoragePath = ArchiveStorageLocation.rootURL.path
     private var pendingRestoreURL: URL?
 
-    private let reader: ArchiveReader
-    private let archiveURL: URL
+    private var reader: ArchiveReader { ArchiveReader(databaseURL: archiveURL) }
+    private var archiveURL: URL {
+        ArchiveStorageLocation.rootURL.appendingPathComponent("Archive/whatsapp-archive.sqlite")
+    }
     private var sourceChats: [ChatSummary] = []
     private var savedMerges = SavedChatMergeCollection()
     private var savedAccountNames = SavedAccountNames()
@@ -71,15 +75,70 @@ final class ArchiveViewModel: ObservableObject {
         chats.filter { $0.accountID == selectedAccountID || $0.accountID == "merged" }
     }
 
-    init() {
-        archiveURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/WhatsAppArchive/Archive/whatsapp-archive.sqlite")
-        reader = ArchiveReader(databaseURL: archiveURL)
-    }
+    init() {}
 
     var archivePath: String {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/WhatsAppArchive/Archive/whatsapp-archive.sqlite").path
+        archiveURL.path
+    }
+
+    func changeArchiveStorageLocation(to selectedURL: URL) {
+        let destination = selectedURL.standardizedFileURL
+        let source = ArchiveStorageLocation.rootURL.standardizedFileURL
+        guard destination != source else { return }
+        let sourcePath = source.path.hasSuffix("/") ? source.path : source.path + "/"
+        let destinationPath = destination.path.hasSuffix("/") ? destination.path : destination.path + "/"
+        guard !sourcePath.hasPrefix(destinationPath), !destinationPath.hasPrefix(sourcePath) else {
+            archiveOperationMessage = "Der neue Archivordner darf nicht innerhalb des bisherigen Archivordners liegen und umgekehrt nicht dessen übergeordnetes Verzeichnis sein."
+            showArchiveOperationResult = true
+            return
+        }
+
+        let fileManager = FileManager.default
+        let items = ["Archive", "Media", "Imports"]
+        let existingItems = items.filter {
+            fileManager.fileExists(atPath: source.appendingPathComponent($0).path)
+        }
+        let conflictingItems = existingItems.filter {
+            fileManager.fileExists(atPath: destination.appendingPathComponent($0).path)
+        }
+        guard conflictingItems.isEmpty else {
+            archiveOperationMessage = "Im Zielordner gibt es bereits Archivdaten (\(conflictingItems.joined(separator: ", "))). Wähle bitte einen leeren Ordner."
+            showArchiveOperationResult = true
+            return
+        }
+
+        do {
+            try fileManager.createDirectory(at: destination, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            var moved: [(from: URL, to: URL)] = []
+            do {
+                for item in existingItems {
+                    let oldURL = source.appendingPathComponent(item)
+                    let newURL = destination.appendingPathComponent(item)
+                    try fileManager.moveItem(at: oldURL, to: newURL)
+                    moved.append((oldURL, newURL))
+                }
+            } catch {
+                for item in moved.reversed() {
+                    try? fileManager.moveItem(at: item.to, to: item.from)
+                }
+                throw error
+            }
+
+            UserDefaults.standard.set(destination.path, forKey: ArchiveStorageLocation.defaultsKey)
+            archiveStoragePath = destination.path
+            didStartChatLoad = false
+            selectedChat = nil
+            messages = []
+            chats = []
+            sourceChats = []
+            loadChats()
+            archiveOperationMessage = existingItems.isEmpty
+                ? "Der Archivspeicherort wurde geändert. Neue Importe und Medien werden dort abgelegt."
+                : "Der Archivspeicherort wurde geändert und vorhandene Archivdaten wurden verschoben."
+        } catch {
+            archiveOperationMessage = "Der Archivspeicherort konnte nicht geändert werden.\n\n\(error.localizedDescription)"
+        }
+        showArchiveOperationResult = true
     }
 
     func loadChats() {
@@ -107,6 +166,7 @@ final class ArchiveViewModel: ObservableObject {
     func importBackup(at backupURL: URL) {
         guard !isImportingBackup else { return }
         isImportingBackup = true
+        backupImportProgress = 0
         backupImportStatus = "Chats, Kontakte und Medien werden aus dem Backup extrahiert …"
         backupImportResult = ""
 
@@ -125,24 +185,32 @@ final class ArchiveViewModel: ObservableObject {
                 let extractionReport = try await Self.runPython(
                     pythonURL,
                     scriptURL: extractorURL,
-                    arguments: [backupURL.path],
-                    progress: { [self] status in self.backupImportStatus = status }
+                    arguments: [backupURL.path, ArchiveStorageLocation.rootURL.path],
+                    progress: { [self] status in
+                        updateBackupImportProgress(status, phase: 0.0, weight: 0.70)
+                    }
                 )
+                backupImportProgress = 0.70
                 backupImportStatus = "Chats und Kontaktnamen werden ins Archiv übernommen …"
                 let accountSources = Self.accountSources(from: extractionReport)
                 guard !accountSources.isEmpty else {
                     throw BackupImportError("Im Backup wurden keine lesbaren WhatsApp-Kontodaten gefunden.")
                 }
                 var importReports: [String] = []
-                for source in accountSources {
+                for (index, source) in accountSources.enumerated() {
+                    let accountPhase = Double(index) / Double(accountSources.count)
                     backupImportStatus = "\(source.name) wird ins Archiv übernommen …"
                     let importReport = try await Self.runPython(
                         pythonURL,
                         scriptURL: importerURL,
                         arguments: [source.database.path, archiveURL.path, source.contacts?.path ?? "-", source.id, source.name]
-                    )
+                    ) { [self] status in
+                        updateBackupImportProgress(status, phase: 0.70 + 0.29 * accountPhase, weight: 0.29 / Double(accountSources.count))
+                    }
                     importReports.append(importReport)
                 }
+                backupImportProgress = 0.99
+                backupImportStatus = "Chatliste wird aktualisiert …"
                 let refreshedSourceChats = try await refreshChats()
                 sourceChats = refreshedSourceChats
                 let refreshedChats = withAccountNames(Self.applying(savedMerges.merges, to: refreshedSourceChats))
@@ -155,14 +223,27 @@ final class ArchiveViewModel: ObservableObject {
                     messages = []
                 }
                 errorMessage = nil
+                backupImportProgress = 1
                 backupImportResult = "Backup erfolgreich eingelesen.\n\n\(importReports.joined(separator: "\n\n"))\n\n\(Self.relevantMediaReport(from: extractionReport))"
             } catch {
                 backupImportResult = "Backup konnte nicht vollständig eingelesen werden.\n\n\(error.localizedDescription)\n\nDu kannst denselben Import erneut starten. Bereits übernommene Nachrichten werden anhand ihrer stabilen IDs abgeglichen; dadurch entstehen beim Fortsetzen keine Duplikate."
             }
             isImportingBackup = false
             backupImportStatus = ""
+            backupImportProgress = 0
             showBackupImportResult = true
         }
+    }
+
+    private func updateBackupImportProgress(_ status: String, phase: Double, weight: Double) {
+        let parts = status.split(separator: ":", maxSplits: 1)
+        guard parts.count == 2, let percent = Double(parts[0]) else {
+            backupImportStatus = status
+            return
+        }
+        let localProgress = min(max(percent / 100, 0), 1)
+        backupImportProgress = min(max(phase + weight * localProgress, 0), 0.99)
+        backupImportStatus = String(parts[1])
     }
 
     private static func relevantMediaReport(from report: String) -> String {
@@ -195,7 +276,7 @@ final class ArchiveViewModel: ObservableObject {
             .appendingPathComponent("WhatsAppArchive-\(UUID().uuidString).zip")
         runArchiveOperation(
             script: "backup_archive.py",
-            arguments: [temporaryURL.path],
+            arguments: [temporaryURL.path, ArchiveStorageLocation.rootURL.path],
             password: password,
             success: "Archiv einschließlich Medien und Chat-Zusammenführungen wurde gesichert.",
             copyResultTo: destination,
@@ -211,7 +292,7 @@ final class ArchiveViewModel: ObservableObject {
     func restoreArchiveBackup(password: String) {
         guard let source = pendingRestoreURL else { return }
         pendingRestoreURL = nil
-        runArchiveOperation(script: "restore_archive.py", arguments: [source.path], password: password, success: "Archiv wurde wiederhergestellt.")
+        runArchiveOperation(script: "restore_archive.py", arguments: [source.path, ArchiveStorageLocation.rootURL.path], password: password, success: "Archiv wurde wiederhergestellt.")
     }
 
     private func runArchiveOperation(
@@ -323,7 +404,6 @@ final class ArchiveViewModel: ObservableObject {
                     while true {
                         let chunk = reader.readData(ofLength: 8_192)
                         guard !chunk.isEmpty else { break }
-                        data.append(chunk)
                         lineBuffer.append(chunk)
                         while let newline = lineBuffer.range(of: Data([0x0A])) {
                             let lineData = lineBuffer.subdata(in: lineBuffer.startIndex..<newline.lowerBound)
@@ -331,12 +411,17 @@ final class ArchiveViewModel: ObservableObject {
                             if let line = String(data: lineData, encoding: .utf8), line.hasPrefix("PROGRESS:") {
                                 let status = String(line.dropFirst("PROGRESS:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
                                 DispatchQueue.main.async { progress?(status) }
+                            } else {
+                                data.append(lineData)
+                                data.append(0x0A)
                             }
                         }
                     }
                     if let line = String(data: lineBuffer, encoding: .utf8), line.hasPrefix("PROGRESS:") {
                         let status = String(line.dropFirst("PROGRESS:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
                         DispatchQueue.main.async { progress?(status) }
+                    } else {
+                        data.append(lineBuffer)
                     }
                     process.waitUntilExit()
                     let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

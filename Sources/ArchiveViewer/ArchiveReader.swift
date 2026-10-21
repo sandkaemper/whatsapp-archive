@@ -35,11 +35,13 @@ final class ArchiveReader {
                 FROM chats AS c
                 LEFT JOIN messages AS m ON m.chat_id = c.id
                     AND m.message_type != 6
+                    AND m.message_type != 66
                     AND (m.message_type != 10 OR c.session_type = 1)
                     AND \(mirrorPredicate)
                 WHERE c.session_type != 5
                   AND c.jid NOT LIKE '%@newsletter'
                 GROUP BY c.id
+                HAVING COUNT(m.id) > 0
                 ORDER BY MAX(m.sent_at) DESC, c.title COLLATE NOCASE
                 """
                 let statement = try Self.prepare(database, sql)
@@ -111,12 +113,12 @@ final class ArchiveReader {
                    let anchorDate = try Self.messageDate(database, id: aroundMessageID) {
                     let older = try Self.readMessages(
                         database,
-                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND (m.message_type != 10 OR c.session_type = 1) AND \(mirrorPredicate) AND (m.sent_at < ? OR (m.sent_at = ? AND m.id <= ?)) ORDER BY m.sent_at DESC, m.id DESC LIMIT 100",
+                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND m.message_type != 66 AND (m.message_type != 10 OR c.session_type = 1) AND \(mirrorPredicate) AND (m.sent_at < ? OR (m.sent_at = ? AND m.id <= ?)) ORDER BY m.sent_at DESC, m.id DESC LIMIT 100",
                         bindings: chatBindings + [.double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
                     ).reversed()
                     let newer = try Self.readMessages(
                         database,
-                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND (m.message_type != 10 OR c.session_type = 1) AND \(mirrorPredicate) AND (m.sent_at > ? OR (m.sent_at = ? AND m.id > ?)) ORDER BY m.sent_at ASC, m.id ASC LIMIT 100",
+                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND m.message_type != 66 AND (m.message_type != 10 OR c.session_type = 1) AND \(mirrorPredicate) AND (m.sent_at > ? OR (m.sent_at = ? AND m.id > ?)) ORDER BY m.sent_at ASC, m.id ASC LIMIT 100",
                         bindings: chatBindings + [.double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
                     )
                     return Array(older) + newer
@@ -125,6 +127,7 @@ final class ArchiveReader {
                 var sql = Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders))"
                 var bindings: [Binding] = chatBindings
                 sql += " AND m.message_type != 6"
+                sql += " AND m.message_type != 66"
                 sql += " AND (m.message_type != 10 OR c.session_type = 1)"
                 sql += " AND \(mirrorPredicate)"
                 if let dateRange {
@@ -154,6 +157,7 @@ final class ArchiveReader {
                 WHERE (instr(lower(COALESCE(m.text, '')), lower(?)) > 0
                    OR instr(lower(c.title), lower(?)) > 0)
                   AND m.message_type != 6
+                  AND m.message_type != 66
                   AND (m.message_type != 10 OR c.session_type = 1)
                   AND COALESCE(c.session_type, -1) != 5
                   AND c.jid NOT LIKE '%@newsletter'

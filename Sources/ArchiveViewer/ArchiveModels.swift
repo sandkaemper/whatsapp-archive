@@ -1,5 +1,23 @@
 import Foundation
 
+enum ArchiveStorageLocation {
+    static let defaultsKey = "archiveStoragePath"
+
+    static var rootURL: URL {
+        if let savedPath = UserDefaults.standard.string(forKey: defaultsKey), !savedPath.isEmpty {
+            return URL(fileURLWithPath: savedPath, isDirectory: true).standardizedFileURL
+        }
+        let fileManager = FileManager.default
+        let legacy = fileManager.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/WhatsAppArchive", isDirectory: true)
+        if fileManager.fileExists(atPath: legacy.appendingPathComponent("Archive/whatsapp-archive.sqlite").path) {
+            return legacy
+        }
+        return fileManager.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/WhatsAppArchive/ArchiveData", isDirectory: true)
+    }
+}
+
 struct ChatSummary: Identifiable, Hashable {
     let id: String
     let title: String
@@ -45,9 +63,7 @@ struct ArchivedMedia: Identifiable, Hashable {
         guard let localPath, !localPath.hasPrefix("/") else { return nil }
         let components = localPath.split(separator: "/")
         guard !components.isEmpty, !components.contains("..") else { return nil }
-        let archiveRoot = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/WhatsAppArchive", isDirectory: true)
-            .standardizedFileURL
+        let archiveRoot = ArchiveStorageLocation.rootURL
         let url = components.reduce(archiveRoot) { $0.appendingPathComponent(String($1)) }
             .standardizedFileURL
         return url.path.hasPrefix(archiveRoot.path + "/") ? url : nil

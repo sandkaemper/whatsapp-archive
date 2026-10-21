@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 import pyzipper
 
-ROOT = Path.home() / "Documents/WhatsAppArchive"
+DEFAULT_ROOT = Path.home() / "Documents/WhatsAppArchive"
 ALLOWED_PREFIXES = ("Archive/", "Media/")
 REQUIRED_DB = "Archive/whatsapp-archive.sqlite"
 
@@ -24,9 +24,10 @@ def progress(percent: int, message: str) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        raise SystemExit("Aufruf: restore_archive.py SICHERUNG.zip")
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("Aufruf: restore_archive.py SICHERUNG.zip [ARCHIVORDNER]")
     source = Path(sys.argv[1]).expanduser().resolve()
+    root = Path(sys.argv[2]).expanduser().resolve() if len(sys.argv) == 3 else DEFAULT_ROOT
     if not source.is_file():
         raise FileNotFoundError(f"Sicherung nicht gefunden: {source}")
     password = sys.stdin.buffer.readline().rstrip(b"\r\n")
@@ -93,11 +94,11 @@ def main() -> int:
                 database.execute("PRAGMA journal_mode = DELETE")
                 if database.execute("PRAGMA journal_mode").fetchone()[0].lower() != "delete":
                     raise ValueError("Die Archivdatenbank konnte nicht in ein eigenständiges SQLite-Format umgewandelt werden.")
-            ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
-            archive_dir = ROOT / "Archive"
+            root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            archive_dir = root / "Archive"
             archive_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             staged_media = stage / "Media"
-            media_root = ROOT / "Media"
+            media_root = root / "Media"
             old_dir = Path(temp) / "previous"
             old_dir.mkdir()
             targets = [

@@ -91,6 +91,7 @@
     <nav class="quicknav" aria-label="Inhaltsverzeichnis">
       <a href="#finder-backup">1. Finder-Backup</a>
       <a href="#backup-ort">2. Speicherort</a>
+      <a href="#archiv-speicherort">Archivspeicherort</a>
       <a href="#import">3. Einlesen</a>
       <a href="#chat-funktionen">Chats lesen und verwalten</a>
       <a href="#archivieren">4. Archiv sichern</a>
@@ -127,6 +128,16 @@
       </ol>
       <p>Wenn es mehrere Geräteordner gibt, wähle den, dessen Backup-Zeitpunkt zum zuletzt im Finder angezeigten Backup passt. Der App-Auswahldialog öffnet diesen Speicherort bereits, sofern er vorhanden ist.</p>
       <p class="small">Apple erläutert den Speicherort unter <a href="https://support.apple.com/de-de/108809">„Backups deines iPhone, iPad und iPod touch finden und verwalten“</a>.</p>
+    </section>
+
+    <section class="card" id="archiv-speicherort">
+      <h2>Archivspeicherort festlegen</h2>
+      <p>Das lokale Archiv enthält die Chatdatenbank, importierte Medien und vorübergehend extrahierte Importdateien. Standardmäßig liegt es unter <code class="path">~/Library/Application Support/WhatsAppArchive/ArchiveData/</code>, damit diese großen Dateien nicht automatisch mit iCloud Drive synchronisiert werden.</p>
+      <ol class="steps">
+        <li>Öffne <strong>Einstellungen → Archivordner ändern …</strong>.</li>
+        <li>Wähle einen lokalen Ordner außerhalb von iCloud Drive. Vorhandene Archivdaten werden an den neuen Speicherort verschoben.</li>
+      </ol>
+      <p>Die passwortgeschützte ZIP-Sicherung bleibt davon getrennt: Beim Klick auf <strong>Archiv sichern</strong> bestimmst du im Speichern-Dialog jedes Mal selbst den Ablageort.</p>
     </section>
 
     <section class="card" id="import">

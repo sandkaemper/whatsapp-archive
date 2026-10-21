@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -81,11 +82,24 @@ def text_or_none(value: object) -> str | None:
     return str(value)
 
 
+def report_progress(percent: float, message: str) -> None:
+    bounded = min(max(percent, 0), 100)
+    print(f"PROGRESS:{bounded:.1f}:{message}", flush=True)
+
+
 def digest_source(path: Path) -> str:
     digest = hashlib.sha256()
+    total_size = max(path.stat().st_size, 1)
+    last_percent = -1
+    bytes_read = 0
     with path.open("rb") as handle:
         while chunk := handle.read(1024 * 1024):
             digest.update(chunk)
+            bytes_read += len(chunk)
+            percent = min(int(bytes_read * 5 / total_size), 5)
+            if percent != last_percent:
+                report_progress(percent, "Quelldatenbank wird geprüft …")
+                last_percent = percent
     return digest.hexdigest()
 
 
@@ -195,14 +209,42 @@ def load_contact_names(database: sqlite3.Connection | None) -> dict[str, str]:
         return {}
     names_by_key: dict[str, set[str]] = {}
     for row in rows:
-        name = next((value.strip() for value in row[5:] if isinstance(value, str) and value.strip()), None)
-        if not name:
+        name = next((clean_sender_label(value) for value in row[5:] if clean_sender_label(value)), None)
+        phone = phone_from_jid(row[4])
+        label = name or phone
+        if not label:
             continue
         for identifier in row[:5]:
             key = contact_key(identifier)
             if key:
-                names_by_key.setdefault(key, set()).add(name)
+                names_by_key.setdefault(key, set()).add(label)
     return {key: next(iter(names)) for key, names in names_by_key.items() if len(names) == 1}
+
+
+def clean_sender_label(value: object) -> str | None:
+    candidate = text_or_none(value)
+    if not candidate:
+        return None
+    candidate = candidate.strip()
+    lowered = candidate.lower()
+    if "@lid" in lowered or "@s.whatsapp.net" in lowered or lowered.startswith("+cg"):
+        return None
+    if len(candidate) > 40 and not any(character.isspace() for character in candidate):
+        return None
+    return candidate or None
+
+
+def phone_from_jid(value: object) -> str | None:
+    candidate = text_or_none(value)
+    if not candidate:
+        return None
+    candidate = candidate.strip().split("@", 1)[0].split(":", 1)[0]
+    if not re.fullmatch(r"\+?[0-9][0-9 ()-]{5,20}", candidate):
+        return None
+    digits = "".join(character for character in candidate if character.isdigit())
+    if not 7 <= len(digits) <= 15:
+        return None
+    return ("+" if candidate.startswith("+") else "") + digits
 
 
 def resolved_sender_name(
@@ -210,15 +252,16 @@ def resolved_sender_name(
     member_first_name: object,
     member_name: object,
     contact_names: dict[str, str],
+    sender_jid: object = None,
 ) -> str | None:
     name = contact_names.get(contact_key(member_jid) or "")
     if name:
         return name
     for value in (member_first_name, member_name):
-        candidate = text_or_none(value)
-        if candidate and candidate.strip():
-            return candidate.strip()
-    return None
+        candidate = clean_sender_label(value)
+        if candidate:
+            return candidate
+    return phone_from_jid(member_jid) or phone_from_jid(sender_jid)
 
 
 def main() -> int:
@@ -243,7 +286,9 @@ def main() -> int:
         print(f"Quelldatenbank nicht gefunden: {source}", file=sys.stderr)
         return 2
 
+    report_progress(0, "Quelldatenbank wird geprüft …")
     fingerprint = digest_source(source)
+    report_progress(5, "Datenbank und Kontakte werden geöffnet …")
     imported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     source_db = sqlite3.connect(source.as_uri() + "?mode=ro&immutable=1", uri=True)
     contacts_db = (
@@ -291,6 +336,7 @@ def main() -> int:
         archive_db.execute("PRAGMA synchronous = FULL")
         expected_chats = source_db.execute("SELECT count(*) FROM ZWACHATSESSION").fetchone()[0]
         expected_messages = source_db.execute("SELECT count(*) FROM ZWAMESSAGE").fetchone()[0]
+        report_progress(10, "Chats werden zugeordnet …")
         chat_rows = source_db.execute(
             "SELECT Z_PK, ZCONTACTJID, ZPARTNERNAME, ZSESSIONTYPE, ZGROUPINFO "
             "FROM ZWACHATSESSION ORDER BY Z_PK"
@@ -306,6 +352,7 @@ def main() -> int:
             chat_id = hashlib.sha256(chat_key.encode("utf-8")).hexdigest()
             title = text_or_none(title_value) or jid
             chat_ids[int(row_id)] = (chat_id, jid, title, session_type)
+        report_progress(15, f"{len(chat_ids):,} Chats vorbereitet; Nachrichten werden übernommen …")
 
         fingerprint = hashlib.sha256(f"{account_id}\0{fingerprint}".encode("utf-8")).hexdigest()
         prior_run = archive_db.execute(
@@ -326,12 +373,12 @@ def main() -> int:
                  for chat_id, _jid, title, session_type in chat_ids.values()],
             )
             sender_rows = source_db.execute(
-                "SELECT m.Z_PK,g.ZMEMBERJID,g.ZFIRSTNAME,g.ZCONTACTNAME,m.ZMESSAGETYPE,i.ZRECEIPTINFO "
+                "SELECT m.Z_PK,g.ZMEMBERJID,g.ZFIRSTNAME,g.ZCONTACTNAME,m.ZMESSAGETYPE,i.ZRECEIPTINFO,m.ZFROMJID "
                 "FROM ZWAMESSAGE AS m LEFT JOIN ZWAGROUPMEMBER AS g ON g.Z_PK=m.ZGROUPMEMBER"
                 " LEFT JOIN ZWAMESSAGEINFO AS i ON i.Z_PK=m.ZMESSAGEINFO"
             )
-            for row_id, jid, first_name, member_name, message_type, receipt_info in sender_rows:
-                name = resolved_sender_name(jid, first_name, member_name, contact_names)
+            for sender_index, (row_id, jid, first_name, member_name, message_type, receipt_info, sender_jid) in enumerate(sender_rows, start=1):
+                name = resolved_sender_name(jid, first_name, member_name, contact_names, sender_jid)
                 poll_data = parse_poll_metadata(receipt_info) if message_type == 46 else None
                 archive_db.execute(
                     "UPDATE messages SET sender_name=?,poll_data=? WHERE source_row_id=? "
@@ -339,9 +386,12 @@ def main() -> int:
                     "AND (COALESCE(sender_name,'') != COALESCE(?,'') OR COALESCE(poll_data,'') != COALESCE(?,'') )",
                     (name, poll_data, row_id, account_id, name, poll_data),
                 )
+                if sender_index % BATCH_SIZE == 0 or sender_index == expected_messages:
+                    report_progress(15 + 80 * sender_index / max(expected_messages, 1), "Absendernamen werden abgeglichen …")
             archive_db.commit()
             archive_db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             archive_db.execute("PRAGMA journal_mode = DELETE")
+            report_progress(100, "Import abgeschlossen.")
             print("Nachrichten waren bereits importiert; Chat-Titel und Absendernamen wurden abgeglichen.")
             return 0
 
@@ -398,7 +448,7 @@ def main() -> int:
             is_duplicate_stanza = stanza_id is not None and (int(source_chat_id), stanza_id) in duplicate_stanzas
             msg_id = message_key(chat_id, stanza_id, int(row_id), duplicate_stanza=is_duplicate_stanza)
             sender = text_or_none(sender_value)
-            sender_name = resolved_sender_name(member_jid, member_first_name, member_name, contact_names)
+            sender_name = resolved_sender_name(member_jid, member_first_name, member_name, contact_names, sender_value)
             poll_data = parse_poll_metadata(receipt_info) if type_value == 46 else None
             content_hash = content_fingerprint(
                 (chat_id, stanza_id, sender, source_date, type_value, from_me, text_value, media_id, poll_data)
@@ -431,6 +481,11 @@ def main() -> int:
                     )
                     media_done += 1
             messages_done += 1
+            if messages_done % BATCH_SIZE == 0 or messages_done == expected_messages:
+                report_progress(
+                    15 + 80 * messages_done / max(expected_messages, 1),
+                    f"Nachrichten {messages_done:,}/{expected_messages:,}",
+                )
             if messages_done % BATCH_SIZE == 0:
                 archive_db.commit()
                 archive_db.execute("BEGIN IMMEDIATE")
@@ -445,6 +500,7 @@ def main() -> int:
         archive_db.commit()
         archive_db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         archive_db.execute("PRAGMA journal_mode = DELETE")
+        report_progress(100, "Import abgeschlossen.")
         print("Import abgeschlossen.")
         print(f"Chats: {chats_done:,}; Nachrichten verarbeitet: {messages_done:,}; Medienverweise: {media_done:,}")
         print(f"Archiv: {archive_path}")

@@ -1,6 +1,8 @@
 # WhatsAppArchive
 
-WhatsAppArchive ist eine lokale macOS-App zum Einlesen und Durchsuchen von WhatsApp-Nachrichten aus einem iOS-Finder-Backup. Das Archiv wird auf dem Mac gespeichert; die App verändert weder das Backup noch WhatsApp auf dem iPhone.
+**Wichtige Chats und geteilte Medien können über Jahre viel Speicherplatz auf dem iPhone belegen. Wird der Speicher knapp, bedeutet mehr Platz oft ein teureres Gerät. WhatsAppArchive bringt deinen Verlauf auf den Mac: Dort kannst du ihn lokal aufbewahren, durchsuchen und später wieder nachlesen – auch wenn du ältere Chats auf dem iPhone löschst.**
+
+WhatsAppArchive ist eine lokale macOS-App zum Einlesen und Durchsuchen von WhatsApp-Nachrichten aus einem verschlüsselten iOS-Finder-Backup. Die App verändert weder das Backup noch WhatsApp auf dem iPhone und löscht dort keine Chats. So entscheidest du selbst, wann du das iPhone entlastest; dein importiertes Archiv bleibt auf dem Mac erhalten.
 
 ## Funktionen
 
@@ -9,13 +11,15 @@ WhatsAppArchive ist eine lokale macOS-App zum Einlesen und Durchsuchen von Whats
 - Mehrere WhatsApp-Konten aus getrennten ChatStorage-Datenbanken im iOS-Backup übernehmen und die Chatliste nach Konto filtern.
 - Chats nach Namen durchsuchen und Nachrichten global per Volltextsuche finden.
 - Anzeigenamen einzelner Chats per Rechtsklick lokal ändern und bei Bedarf auf den Originalnamen zurücksetzen.
-- Einzelne Chats chronologisch lesen; Systemereignisse vom Typ 6 und Typ-10-Ereignisse in Einzelchats werden ausgeblendet. Typ 10 wird in Gruppen als Gruppenereignis bezeichnet.
+- Einzelne Chats chronologisch lesen; Chats ohne sichtbare Nachrichten sowie Systemereignisse der Typen 6 und 66 werden ausgeblendet. Typ-10-Ereignisse in Einzelchats werden ausgeblendet; in Gruppen als Gruppenereignisse bezeichnet.
 - Nachrichten auf einen Datumsbereich begrenzen und Suchtreffer an der passenden Stelle im Verlauf öffnen.
 - Bilder im Verlauf als Vorschau anzeigen; Anhänge per Klick mit der zugeordneten macOS-App öffnen.
 - Sprachnachrichten im Opus-Format als eigene Sprachkarten mit Wellenformdarstellung anzeigen.
+- Technische WhatsApp-LIDs in Gruppennachrichten nicht als Namen anzeigen; wenn verfügbar, stattdessen die Telefonnummer verwenden.
 - Technische `.protobuf`-Verlaufspakete in der Chatansicht ausblenden und im Archiv erhalten.
 - Mehrere Chats zu einer gemeinsamen Ansicht zusammenführen, den sichtbaren Namen auswählen und die Zusammenführung später aufheben. Nachrichten behalten ihre ursprüngliche Chat-Zuordnung.
 - Backup-Passwort im macOS-Schlüsselbund speichern.
+- Archivspeicherort ändern; neue Installationen verwenden standardmäßig einen lokalen Ordner außerhalb von „Dokumente“ und iCloud Drive.
 - Vollständige Archiv-Sicherungen als ZIP erstellen und validierte Sicherungen wiederherstellen.
 
 ## Build und Start
@@ -60,12 +64,14 @@ Bei der installierten App liegen die Python-Umgebung und Hilfsskripte unter `~/L
 
 | Inhalt | Speicherort |
 | --- | --- |
-| Archivdatenbank | `~/Documents/WhatsAppArchive/Archive/whatsapp-archive.sqlite` |
-| Zusammenführungen | `~/Documents/WhatsAppArchive/Archive/chat-merges.json` |
-| Eigene Chat-Anzeigenamen | `~/Documents/WhatsAppArchive/Archive/chat-names.json` |
-| Temporär extrahierte Chat- und Kontaktdatenbanken | `~/Documents/WhatsAppArchive/Imports/` |
-| Medienanhänge | `~/Documents/WhatsAppArchive/Media/` |
+| Archivdatenbank | `<Archivordner>/Archive/whatsapp-archive.sqlite` |
+| Zusammenführungen | `<Archivordner>/Archive/chat-merges.json` |
+| Eigene Chat-Anzeigenamen | `<Archivordner>/Archive/chat-names.json` |
+| Temporär extrahierte Chat- und Kontaktdatenbanken | `<Archivordner>/Imports/` |
+| Medienanhänge | `<Archivordner>/Media/` |
 | Backup-Passwort | macOS-Anmeldeschlüsselbund |
+
+Der Standardordner neuer Installationen ist `~/Library/Application Support/WhatsAppArchive/ArchiveData/`. Bei bestehenden Installationen mit einem Archiv in `~/Documents/WhatsAppArchive/` bleibt dieser Pfad zunächst aktiv, damit vorhandene Daten erhalten bleiben. Unter **Einstellungen → Archivordner ändern …** kann ein anderer Speicherort gewählt werden; vorhandene Archivdaten werden dabei verschoben. Datenbank, Medien und Importe folgen gemeinsam diesem Ordner. Die ZIP-Sicherung wird unabhängig davon beim Sichern manuell an einem gewählten Ort abgelegt.
 
 Eine ZIP-Sicherung enthält einen konsistenten SQLite-Snapshot, Medien, Chat-Zusammenführungen und eigene Chat-Anzeigenamen. Beim Erstellen wird zweimal ein mindestens acht Zeichen langes Passwort abgefragt; beim Wiederherstellen muss dasselbe Passwort eingegeben werden. Die ZIP-Einträge werden mit WinZip AES-256 verschlüsselt. Das Passwort wird nicht gespeichert oder in die Kommandozeile geschrieben. Ein zufälliger Salt und PBKDF2-HMAC-SHA-256 mit 600.000 Runden leiten den Verschlüsselungsschlüssel ab. Während Sicherung und Wiederherstellung zeigt die App Prozentfortschritt und den aktuellen Arbeitsschritt an. Ein Manifest mit SHA-256-Prüfsummen schützt vor beschädigten oder unvollständigen Sicherungen. Die Wiederherstellung validiert Datenbankstruktur und Prüfsummen vor dem Austausch; bei einem Fehler beim Austausch wird der vorherige Archivstand zurückgesetzt. Wiederherstellen ersetzt die aktuelle Archivdatenbank, Medien, Zusammenführungen und eigene Chat-Anzeigenamen.
 

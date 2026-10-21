@@ -12,10 +12,7 @@ import tempfile
 from pathlib import Path
 import pyzipper
 
-ROOT = Path.home() / "Documents/WhatsAppArchive"
-DB = ROOT / "Archive/whatsapp-archive.sqlite"
-MERGES = ROOT / "Archive/chat-merges.json"
-CHAT_NAMES = ROOT / "Archive/chat-names.json"
+DEFAULT_ROOT = Path.home() / "Documents/WhatsAppArchive"
 
 
 def file_hash(path: Path) -> str:
@@ -31,19 +28,23 @@ def progress(percent: int, message: str) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        raise SystemExit("Aufruf: backup_archive.py ZIEL.zip")
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("Aufruf: backup_archive.py ZIEL.zip [ARCHIVORDNER]")
     target = Path(sys.argv[1]).expanduser().resolve()
+    root = Path(sys.argv[2]).expanduser().resolve() if len(sys.argv) == 3 else DEFAULT_ROOT
+    db = root / "Archive/whatsapp-archive.sqlite"
+    merges = root / "Archive/chat-merges.json"
+    chat_names = root / "Archive/chat-names.json"
     password = sys.stdin.buffer.readline().rstrip(b"\r\n")
     if not password:
         raise ValueError("Kein Sicherungspasswort übergeben.")
-    if not DB.is_file():
-        raise FileNotFoundError(f"Archivdatenbank nicht gefunden: {DB}")
+    if not db.is_file():
+        raise FileNotFoundError(f"Archivdatenbank nicht gefunden: {db}")
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="whatsapp-archive-backup-") as temp:
         snapshot = Path(temp) / "whatsapp-archive.sqlite"
         progress(5, "Datenbank-Snapshot wird erstellt")
-        with sqlite3.connect(DB) as source, sqlite3.connect(snapshot) as destination:
+        with sqlite3.connect(db) as source, sqlite3.connect(snapshot) as destination:
             source.backup(destination)
             # The viewer opens archives read-only. A standalone DELETE-journal
             # snapshot does not need adjacent WAL/SHM files to be readable.
@@ -51,15 +52,15 @@ def main() -> int:
             if destination.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise RuntimeError("Die Archivdatenbank besteht die Integritätsprüfung nicht.")
         files = {"Archive/whatsapp-archive.sqlite": snapshot}
-        if MERGES.is_file():
-            files["Archive/chat-merges.json"] = MERGES
-        if CHAT_NAMES.is_file():
-            files["Archive/chat-names.json"] = CHAT_NAMES
-        media_root = ROOT / "Media"
+        if merges.is_file():
+            files["Archive/chat-merges.json"] = merges
+        if chat_names.is_file():
+            files["Archive/chat-names.json"] = chat_names
+        media_root = root / "Media"
         if media_root.is_dir():
             for item in media_root.rglob("*"):
                 if item.is_file() and not item.is_symlink():
-                    files[item.relative_to(ROOT).as_posix()] = item
+                    files[item.relative_to(root).as_posix()] = item
         manifest = {}
         total = max(len(files), 1)
         for index, (name, path) in enumerate(files.items(), start=1):

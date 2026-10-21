@@ -108,6 +108,19 @@ struct ArchiveView: View {
         if panel.runModal() == .OK, let url = panel.url { model.requestArchiveRestore(from: url) }
     }
 
+    private func chooseArchiveStorageFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Lokalen Archivordner auswählen"
+        panel.prompt = "Diesen Ordner verwenden"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: model.archiveStoragePath, isDirectory: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            model.changeArchiveStorageLocation(to: url)
+        }
+    }
+
     private func requestArchivePassword(confirm: Bool) -> String? {
         let fieldWidth: CGFloat = 360
         let fieldHeight: CGFloat = 28
@@ -220,10 +233,15 @@ struct ArchiveView: View {
             }
 
             if model.isImportingBackup && !model.isPerformingArchiveOperation {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(model.backupImportStatus).font(.caption).lineLimit(2)
-                    Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(model.backupImportStatus).font(.caption).lineLimit(2)
+                        Spacer(minLength: 8)
+                        Text("\(Int(model.backupImportProgress * 100)) %")
+                            .font(.caption.monospacedDigit())
+                    }
+                    ProgressView(value: model.backupImportProgress)
+                        .tint(.green)
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
@@ -265,11 +283,27 @@ struct ArchiveView: View {
                                 Text("\(Int(model.archiveOperationProgress * 100)) %")
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             } else {
-                                ProgressView()
+                                ProgressView(value: model.backupImportProgress)
+                                Text("\(Int(model.backupImportProgress * 100)) %")
+                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
                         }
                         .padding(.vertical, 4)
                     }
+                }
+
+                Section("Lokaler Speicherort") {
+                    Text(model.archiveStoragePath)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .foregroundStyle(.secondary)
+                    Button("Archivordner ändern …", systemImage: "folder") {
+                        closeSettingsThen(chooseArchiveStorageFolder)
+                    }
+                    .disabled(model.isImportingBackup)
+                    Text("Datenbank, Medien und Importdateien werden dort gespeichert. Wähle einen lokalen Ordner außerhalb von iCloud Drive. Vorhandene Archivdaten werden beim Wechsel verschoben. ZIP-Sicherungen speicherst du weiterhin manuell am gewünschten Ort.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("WhatsApp-Konten") {
@@ -306,7 +340,7 @@ struct ArchiveView: View {
                 }
             }
         }
-        .frame(width: 520, height: 480)
+        .frame(width: 560, height: 650)
     }
 
     private func closeSettingsThen(_ action: @escaping () -> Void) {
@@ -661,13 +695,41 @@ private struct MessageBubble: View {
     private var alignment: HorizontalAlignment { message.isFromMe ? .trailing : .leading }
     private var bubbleColor: Color { message.isFromMe ? Color.green.opacity(0.17) : Color(nsColor: .controlBackgroundColor) }
     private var visibleMedia: [ArchivedMedia] { message.media.filter { !$0.isProtobuf } }
+    private var hasMessageContent: Bool {
+        !(message.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ||
+            !visibleMedia.isEmpty || message.messageType == 46
+    }
+
+    private var senderLabel: String {
+        if let name = message.senderName, !isTechnicalSenderID(name) { return name }
+        if let number = phoneNumber(from: message.senderJID) { return number }
+        return "Unbekannter Teilnehmer"
+    }
+
+    private func isTechnicalSenderID(_ value: String) -> Bool {
+        let normalized = value.lowercased()
+        return normalized.contains("@lid") || normalized.contains("@s.whatsapp.net") ||
+            normalized.hasPrefix("+cg") ||
+            (value.count > 40 && !value.contains(where: \.isWhitespace))
+    }
+
+    private func phoneNumber(from jid: String?) -> String? {
+        guard let jid else { return nil }
+        let beforeDomain = jid.split(separator: "@", maxSplits: 1).first.map(String.init) ?? ""
+        let value = beforeDomain.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
+        guard value.range(of: #"^\+?[0-9][0-9 ()-]{5,20}$"#, options: .regularExpression) != nil else { return nil }
+        let digits = value.filter(\.isNumber)
+        guard (7...15).contains(digits.count) else { return nil }
+        return (value.hasPrefix("+") ? "+" : "") + digits
+    }
 
     var body: some View {
         HStack {
             if message.isFromMe { Spacer(minLength: 90) }
             VStack(alignment: alignment, spacing: 5) {
-                if !message.isFromMe && isGroupChat {
-                    if let sender = message.senderName, sender != chatTitle {
+                if !message.isFromMe && isGroupChat && hasMessageContent {
+                    let sender = senderLabel
+                    if sender != chatTitle {
                         Text(sender).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }

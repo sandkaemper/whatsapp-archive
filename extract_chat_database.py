@@ -26,6 +26,37 @@ DEFAULT_OUTPUT = Path.home() / "Documents/WhatsAppArchive/Imports"
 DEFAULT_MEDIA_OUTPUT = Path.home() / "Documents/WhatsAppArchive"
 
 
+def report_progress(percent: float, message: str) -> None:
+    bounded = min(max(percent, 0), 100)
+    print(f"PROGRESS:{bounded:.1f}:{message}", flush=True)
+
+
+def extract_manifest_file(backup: EncryptedBackup, file_id: str, metadata_blob: bytes, destination: Path) -> None:
+    """Decrypt a resolved manifest row without repeating its lookup and parsing."""
+    file_metadata = FilePlist(metadata_blob)
+    inner_key = backup.keybag.unwrap_key_for_class(
+        file_metadata.protection_class,
+        file_metadata.encryption_key,
+    )
+    # Reuse the same disk-decryption primitive as EncryptedBackup.extract_file.
+    backup._decrypt_file_to_disk(
+        file_id=file_id,
+        key=inner_key,
+        file_plist=file_metadata,
+        output_filepath=str(destination),
+    )
+
+
+def ensure_private_parent(path: Path, archive_root: Path, hardened_directories: set[Path]) -> None:
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    parent = path
+    while parent != archive_root:
+        if parent not in hardened_directories:
+            os.chmod(parent, 0o700)
+            hardened_directories.add(parent)
+        parent = parent.parent
+
+
 def default_backup() -> Path:
     candidates = [
         path for path in DEFAULT_BACKUP_ROOT.iterdir()
@@ -42,7 +73,8 @@ def main() -> int:
     except FileNotFoundError as error:
         print(error, file=sys.stderr)
         return 2
-    output_dir = Path(sys.argv[2]).expanduser() if len(sys.argv) > 2 else DEFAULT_OUTPUT
+    archive_root = Path(sys.argv[2]).expanduser().resolve() if len(sys.argv) > 2 else DEFAULT_MEDIA_OUTPUT.resolve()
+    output_dir = archive_root / "Imports"
     backup_dir, output_dir = backup_dir.resolve(), output_dir.resolve()
     if not (backup_dir / "Manifest.db").is_file() or not (backup_dir / "Manifest.plist").is_file():
         print("Kein vollständiges iOS-Backup-Manifest im angegebenen Ordner gefunden.", file=sys.stderr)
@@ -53,10 +85,12 @@ def main() -> int:
     destination: Path | None = None
     contacts_destination: Path | None = None
     try:
+        report_progress(0, "Backup wird geprüft und entschlüsselt …")
         password = backup_password(backup_dir)
         backup = EncryptedBackup(backup_directory=str(backup_dir), passphrase=password)
         backup._decrypt_manifest_db_file()
         password = ""
+        report_progress(5, "WhatsApp-Datenbank wird im Backup gesucht …")
 
         # Require one exact manifest row before extracting anything.
         with backup.manifest_db_cursor() as cursor:
@@ -81,6 +115,7 @@ def main() -> int:
             destination = output_dir / f"ChatStorage-{timestamp}-{suffix}.sqlite"
             suffix += 1
 
+        report_progress(8, "ChatStorage-Datenbank wird entschlüsselt …")
         backup.extract_file(
             relative_path=CHAT_DB,
             domain_like=WHATSAPP_DOMAIN,
@@ -103,6 +138,7 @@ def main() -> int:
         print(f"Datei: {destination}")
         print(f"Größe: {actual_size:,} Bytes" + (f" (Manifest: {expected_size:,} Bytes)" if expected_size else ""))
         print(f"SQLite-Prüfung: {integrity}; Tabellen: {table_count}")
+        report_progress(15, "Medienanhänge werden vorbereitet …")
 
         media_database = sqlite3.connect(destination.as_uri() + "?mode=ro&immutable=1", uri=True)
         try:
@@ -115,14 +151,14 @@ def main() -> int:
             })
         finally:
             media_database.close()
+        report_progress(18, f"{len(media_paths):,} Medienanhänge werden ausgewertet …")
 
-        archive_root = DEFAULT_MEDIA_OUTPUT.resolve()
         archive_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(archive_root, 0o700)
         media_root = archive_root / "Media"
         media_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(media_root, 0o700)
-        manifest_media: dict[str, bytes] = {}
+        manifest_media: dict[str, tuple[str, bytes]] = {}
         requested_paths = [f"Message/{path}" for path in media_paths]
         with backup.manifest_db_cursor() as cursor:
             for start in range(0, len(requested_paths), 400):
@@ -131,14 +167,15 @@ def main() -> int:
                     continue
                 placeholders = ",".join("?" for _ in batch)
                 cursor.execute(
-                    f"SELECT relativePath, file FROM Files WHERE domain = ? AND flags = 1 "
+                    f"SELECT relativePath, fileID, file FROM Files WHERE domain = ? AND flags = 1 "
                     f"AND relativePath IN ({placeholders})",
                     (WHATSAPP_DOMAIN, *batch),
                 )
-                manifest_media.update(cursor.fetchall())
+                manifest_media.update({relative_path: (file_id, metadata) for relative_path, file_id, metadata in cursor.fetchall()})
 
         copied = skipped = failed = 0
         failure_reasons: Counter[str] = Counter()
+        hardened_directories = {archive_root, media_root}
         for index, media_path in enumerate(media_paths, start=1):
             posix_path = PurePosixPath(media_path)
             if posix_path.is_absolute() or not posix_path.parts or any(part in ("", ".", "..") for part in posix_path.parts):
@@ -146,11 +183,12 @@ def main() -> int:
                 failure_reasons["Ungültiger Dateipfad"] += 1
                 continue
             manifest_path = f"Message/{media_path}"
-            metadata_blob = manifest_media.get(manifest_path)
-            if metadata_blob is None:
+            manifest_entry = manifest_media.get(manifest_path)
+            if manifest_entry is None:
                 failed += 1
                 failure_reasons["Datei fehlt im Backup-Manifest"] += 1
                 continue
+            file_id, metadata_blob = manifest_entry
             destination_path = (archive_root / Path(*posix_path.parts)).resolve()
             if not destination_path.is_relative_to(archive_root):
                 failed += 1
@@ -171,16 +209,8 @@ def main() -> int:
                     ):
                         skipped += 1
                         continue
-                destination_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                parent = destination_path.parent
-                while parent != archive_root:
-                    os.chmod(parent, 0o700)
-                    parent = parent.parent
-                backup.extract_file(
-                    relative_path=manifest_path,
-                    domain_like=WHATSAPP_DOMAIN,
-                    output_filename=str(destination_path),
-                )
+                ensure_private_parent(destination_path.parent, archive_root, hardened_directories)
+                extract_manifest_file(backup, file_id, metadata_blob, destination_path)
                 os.chmod(destination_path, 0o600)
                 copied += 1
             except Exception:
@@ -188,7 +218,11 @@ def main() -> int:
                 failed += 1
                 failure_reasons["Entschlüsselung oder Dateizugriff fehlgeschlagen"] += 1
             if index % 250 == 0 or index == len(media_paths):
-                print(f"PROGRESS:Medien {index}/{len(media_paths)}", flush=True)
+                media_progress = index / len(media_paths) if media_paths else 1
+                report_progress(18 + 45 * media_progress, f"Medien {index:,}/{len(media_paths):,}")
+
+        if not media_paths:
+            report_progress(63, "Keine Medienanhänge gefunden.")
 
         print(
             f"Medienanhänge: {copied:,} neu kopiert, {skipped:,} bereits aktuell, "
@@ -196,6 +230,7 @@ def main() -> int:
         )
         for reason, count in failure_reasons.most_common():
             print(f"Medienhinweis: {count:,} – {reason}")
+        report_progress(65, "Kontaktdatenbank wird geprüft …")
         with backup.manifest_db_cursor() as cursor:
             cursor.execute(
                 "SELECT domain, relativePath FROM Files WHERE domain = ? "
@@ -246,8 +281,12 @@ def main() -> int:
                 (WHATSAPP_DOMAIN,),
             )
             account_rows = cursor.fetchall()
-        archive_root = DEFAULT_MEDIA_OUTPUT.resolve()
+        report_progress(68, f"{len(account_rows):,} weitere WhatsApp-Konten werden geprüft …")
+        account_count = len(account_rows)
         for account_index, (account_domain, account_path) in enumerate(account_rows, start=2):
+            account_number = account_index - 1
+            account_base = 70 + 28 * (account_number - 1) / max(account_count, 1)
+            account_span = 28 / max(account_count, 1)
             parts = PurePosixPath(account_path).parts
             if len(parts) != 3 or parts[0] != "data" or parts[2] != CHAT_DB:
                 continue
@@ -256,6 +295,7 @@ def main() -> int:
             except ValueError:
                 continue
             account_db_path = output_dir / f"ChatStorage-{account_id}-{timestamp}.sqlite"
+            report_progress(account_base + account_span * 0.05, f"Zusatzkonto {account_number}: Chatdatenbank wird extrahiert …")
             backup.extract_file(
                 relative_path=account_path,
                 domain_like=account_domain,
@@ -294,7 +334,7 @@ def main() -> int:
                 account_contacts_destination = str(account_contacts_destination_path)
 
             requested_paths = [f"data/{account_id}/Message/{path}" for path in media_paths]
-            account_manifest_media: dict[str, bytes] = {}
+            account_manifest_media: dict[str, tuple[str, bytes]] = {}
             with backup.manifest_db_cursor() as cursor:
                 for start in range(0, len(requested_paths), 400):
                     batch = requested_paths[start:start + 400]
@@ -302,39 +342,46 @@ def main() -> int:
                         continue
                     placeholders = ",".join("?" for _ in batch)
                     cursor.execute(
-                        f"SELECT relativePath,file FROM Files WHERE domain=? AND flags=1 "
+                        f"SELECT relativePath,fileID,file FROM Files WHERE domain=? AND flags=1 "
                         f"AND relativePath IN ({placeholders})",
                         (account_domain, *batch),
                     )
-                    account_manifest_media.update(cursor.fetchall())
-            for media_path in media_paths:
+                    account_manifest_media.update({relative_path: (file_id, metadata) for relative_path, file_id, metadata in cursor.fetchall()})
+            report_progress(account_base + account_span * 0.18, f"Zusatzkonto {account_number}: Medien werden extrahiert …")
+            for media_index, media_path in enumerate(media_paths, start=1):
                 posix_path = PurePosixPath(media_path)
                 if posix_path.is_absolute() or not posix_path.parts or any(
                     part in ("", ".", "..") for part in posix_path.parts
                 ):
                     continue
                 manifest_path = f"data/{account_id}/Message/{media_path}"
-                metadata_blob = account_manifest_media.get(manifest_path)
-                if metadata_blob is None:
+                manifest_entry = account_manifest_media.get(manifest_path)
+                if manifest_entry is None:
                     continue
+                file_id, metadata_blob = manifest_entry
                 target_relative = Path("Media") / account_id / Path(*posix_path.parts[1:])
                 target = (archive_root / target_relative).resolve()
                 if not target.is_relative_to(archive_root):
                     continue
                 try:
-                    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    backup.extract_file(
-                        relative_path=manifest_path,
-                        domain_like=account_domain,
-                        output_filename=str(target),
-                    )
+                    ensure_private_parent(target.parent, archive_root, hardened_directories)
+                    extract_manifest_file(backup, file_id, metadata_blob, target)
                     os.chmod(target, 0o600)
                 except Exception:
                     target.unlink(missing_ok=True)
+                if media_index % 250 == 0 or media_index == len(media_paths):
+                    account_media_progress = media_index / len(media_paths) if media_paths else 1
+                    report_progress(
+                        account_base + account_span * (0.18 + 0.78 * account_media_progress),
+                        f"Zusatzkonto {account_number}: Medien {media_index:,}/{len(media_paths):,}",
+                    )
             print(
                 f"ACCOUNT_SOURCE\t{account_id}\tZusatzkonto {account_index - 1}\t"
                 f"{account_db_path}\t{account_contacts_destination}"
             )
+        if account_count == 0:
+            report_progress(98, "Extraktion wird abgeschlossen …")
+        report_progress(100, "Backup-Extraktion abgeschlossen.")
         print("Nachrichteninhalte wurden nicht ausgegeben.")
         return 0
     except IncorrectPassphraseError:
