@@ -72,7 +72,7 @@ struct ArchivedMedia: Identifiable, Hashable {
     }
 
     var displayName: String {
-        fileURL?.lastPathComponent ?? title ?? "Anhang"
+        fileURL?.lastPathComponent ?? title ?? ArchiveText.localized("Anhang")
     }
 
     var isImage: Bool {

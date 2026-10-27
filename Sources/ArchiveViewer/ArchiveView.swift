@@ -8,6 +8,7 @@ struct ArchiveView: View {
     @State private var chatToRename: ChatSummary?
     @State private var chatNameDraft = ""
     @State private var showRenameChat = false
+    @AppStorage("preferredLanguage") private var preferredLanguage = "automatic"
 
     var body: some View {
         NavigationSplitView {
@@ -16,6 +17,7 @@ struct ArchiveView: View {
         } detail: {
             detail
         }
+        .environment(\.locale, ArchiveText.locale)
         .task { model.loadChats() }
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -72,8 +74,8 @@ struct ArchiveView: View {
 
     private func chooseBackupFolder() {
         let panel = NSOpenPanel()
-        panel.title = "iOS-Backup auswählen"
-        panel.prompt = "Backup auswählen"
+        panel.title = ArchiveText.localized("iOS-Backup auswählen")
+        panel.prompt = ArchiveText.localized("Backup auswählen")
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
@@ -89,7 +91,7 @@ struct ArchiveView: View {
 
     private func saveArchiveBackup() {
         let panel = NSSavePanel()
-        panel.title = "Archiv sichern"
+        panel.title = ArchiveText.localized("Archiv sichern")
         panel.nameFieldStringValue = "WhatsAppArchive-\(Date.now.formatted(.iso8601.year().month().day())).zip"
         panel.allowedContentTypes = [.zip]
         if panel.runModal() == .OK, let url = panel.url,
@@ -100,7 +102,7 @@ struct ArchiveView: View {
 
     private func chooseArchiveRestore() {
         let panel = NSOpenPanel()
-        panel.title = "Archiv-Sicherung auswählen"
+        panel.title = ArchiveText.localized("Archiv-Sicherung auswählen")
         panel.allowedContentTypes = [.zip]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -110,8 +112,8 @@ struct ArchiveView: View {
 
     private func chooseArchiveStorageFolder() {
         let panel = NSOpenPanel()
-        panel.title = "Lokalen Archivordner auswählen"
-        panel.prompt = "Diesen Ordner verwenden"
+        panel.title = ArchiveText.localized("Lokalen Archivordner auswählen")
+        panel.prompt = ArchiveText.localized("Diesen Ordner verwenden")
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
@@ -125,12 +127,12 @@ struct ArchiveView: View {
         let fieldWidth: CGFloat = 360
         let fieldHeight: CGFloat = 28
         let passwordField = NSSecureTextField(frame: NSRect(x: 0, y: confirm ? 34 : 0, width: fieldWidth, height: fieldHeight))
-        passwordField.placeholderString = "Mindestens 8 Zeichen"
+        passwordField.placeholderString = ArchiveText.localized("Mindestens 8 Zeichen")
         let fields = [passwordField]
         var confirmationField: NSSecureTextField?
         if confirm {
             let second = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: fieldWidth, height: fieldHeight))
-            second.placeholderString = "Passwort wiederholen"
+            second.placeholderString = ArchiveText.localized("Passwort wiederholen")
             confirmationField = second
         }
         let accessory = NSView(frame: NSRect(x: 0, y: 0, width: fieldWidth, height: confirm ? 62 : fieldHeight))
@@ -142,22 +144,22 @@ struct ArchiveView: View {
             accessory.addSubview(field)
         }
         let alert = NSAlert()
-        alert.messageText = confirm ? "Sicherungs-Passwort festlegen" : "Sicherungs-Passwort eingeben"
+        alert.messageText = ArchiveText.localized(confirm ? "Sicherungs-Passwort festlegen" : "Sicherungs-Passwort eingeben")
         alert.informativeText = confirm
-            ? "Die ZIP-Sicherung wird mit AES-256 verschlüsselt. Das Passwort wird nicht gespeichert."
-            : "Gib das Passwort ein, mit dem diese ZIP-Sicherung erstellt wurde."
+            ? ArchiveText.localized("Die ZIP-Sicherung wird mit AES-256 verschlüsselt. Das Passwort wird nicht gespeichert.")
+            : ArchiveText.localized("Gib das Passwort ein, mit dem diese ZIP-Sicherung erstellt wurde.")
         alert.accessoryView = accessory
-        alert.addButton(withTitle: confirm ? "Sichern" : "Entschlüsseln")
-        alert.addButton(withTitle: "Abbrechen")
+        alert.addButton(withTitle: ArchiveText.localized(confirm ? "Sichern" : "Entschlüsseln"))
+        alert.addButton(withTitle: ArchiveText.localized("Abbrechen"))
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         let password = passwordField.stringValue
         guard password.count >= 8,
               !password.contains("\n"), !password.contains("\r") else {
-            showPasswordNotice("Das Passwort muss mindestens 8 Zeichen enthalten und darf keinen Zeilenumbruch enthalten.")
+            showPasswordNotice(ArchiveText.localized("Das Passwort muss mindestens 8 Zeichen enthalten und darf keinen Zeilenumbruch enthalten."))
             return nil
         }
         if let confirmationField, confirmationField.stringValue != password {
-            showPasswordNotice("Die Passwörter stimmen nicht überein.")
+            showPasswordNotice(ArchiveText.localized("Die Passwörter stimmen nicht überein."))
             return nil
         }
         return password
@@ -165,7 +167,7 @@ struct ArchiveView: View {
 
     private func showPasswordNotice(_ message: String) {
         let alert = NSAlert()
-        alert.messageText = "Passwort nicht akzeptiert"
+        alert.messageText = ArchiveText.localized("Passwort nicht akzeptiert")
         alert.informativeText = message
         alert.addButton(withTitle: "OK")
         alert.runModal()
@@ -259,18 +261,28 @@ struct ArchiveView: View {
     private var settingsSheet: some View {
         NavigationStack {
             Form {
-                Section("Backup und Archiv") {
+                Section(ArchiveText.localized("Sprache")) {
+                    Picker(ArchiveText.localized("App-Sprache"), selection: $preferredLanguage) {
+                        Text(ArchiveText.localized("Automatisch")).tag("automatic")
+                        Text(ArchiveText.localized("Deutsch")).tag("de")
+                        Text("English").tag("en")
+                    }
+                    Text(ArchiveText.localized("Bei automatischer Auswahl folgt die App der Mac-Sprache. Für nicht unterstützte Sprachen wird Englisch verwendet."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section(ArchiveText.localized("Backup und Archiv")) {
                     Button(action: { closeSettingsThen(chooseBackupFolder) }) {
-                        Label(model.isImportingBackup ? model.backupImportStatus : "Backup einlesen", systemImage: "iphone.and.arrow.down")
+                        Label(model.isImportingBackup ? model.backupImportStatus : ArchiveText.localized("Backup einlesen"), systemImage: "iphone.and.arrow.down")
                     }
                     .disabled(model.isImportingBackup)
                     .help("Ein neues iOS-Backup ins lokale Archiv übernehmen")
 
-                    Button("Archiv sichern", systemImage: "archivebox") {
+                    Button(ArchiveText.localized("Archiv sichern"), systemImage: "archivebox") {
                         closeSettingsThen(saveArchiveBackup)
                     }
                         .disabled(model.isImportingBackup)
-                    Button("Wiederherstellen", systemImage: "arrow.counterclockwise") {
+                    Button(ArchiveText.localized("Wiederherstellen"), systemImage: "arrow.counterclockwise") {
                         closeSettingsThen(chooseArchiveRestore)
                     }
                         .disabled(model.isImportingBackup)
@@ -292,54 +304,60 @@ struct ArchiveView: View {
                     }
                 }
 
-                Section("Lokaler Speicherort") {
+                Section(ArchiveText.localized("Lokaler Speicherort")) {
                     Text(model.archiveStoragePath)
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
                         .foregroundStyle(.secondary)
-                    Button("Archivordner ändern …", systemImage: "folder") {
+                    Button(ArchiveText.localized("Archivordner ändern …"), systemImage: "folder") {
                         closeSettingsThen(chooseArchiveStorageFolder)
                     }
                     .disabled(model.isImportingBackup)
-                    Text("Datenbank, Medien und Importdateien werden dort gespeichert. Wähle einen lokalen Ordner außerhalb von iCloud Drive. Vorhandene Archivdaten werden beim Wechsel verschoben. ZIP-Sicherungen speicherst du weiterhin manuell am gewünschten Ort.")
+                    Text(ArchiveText.localized("Datenbank, Medien und Importdateien werden dort gespeichert. Wähle einen lokalen Ordner außerhalb von iCloud Drive. Vorhandene Archivdaten werden beim Wechsel verschoben. ZIP-Sicherungen speicherst du weiterhin manuell am gewünschten Ort."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
-                Section("WhatsApp-Konten") {
+                Section(ArchiveText.localized("WhatsApp-Konten")) {
                     if model.accountChoices.isEmpty {
-                        Text("Konten werden nach dem ersten Backup-Import hier angezeigt.")
+                        Text(ArchiveText.localized("Konten werden nach dem ersten Backup-Import hier angezeigt."))
                             .foregroundStyle(.secondary)
                     } else {
-                        Picker("Standardkonto", selection: $model.defaultAccountID) {
+                        Picker(ArchiveText.localized("Standardkonto"), selection: $model.defaultAccountID) {
                             ForEach(model.accountChoices, id: \.id) { account in
                                 Text(account.name).tag(account.id)
                             }
                         }
                         ForEach(model.accountChoices, id: \.id) { account in
-                            TextField(account.name, text: Binding(
+                            TextField(ArchiveText.localized("Name für %@").replacingOccurrences(of: "%@", with: account.name), text: Binding(
                                 get: { model.accountNameDraft[account.id] ?? account.name },
-                                set: { model.accountNameDraft[account.id] = $0 }
+                                set: { model.setAccountNameDraft($0, for: account.id) }
                             ))
-                            .accessibilityLabel("Name für \(account.name)")
+                            .accessibilityLabel(ArchiveText.format("Name für %@", account.name))
                         }
-                        Button("Einstellungen speichern", systemImage: "checkmark") {
+                        Button(ArchiveText.localized("Einstellungen speichern"), systemImage: "checkmark") {
                             model.saveAccountNames()
                         }
+                        if let message = model.accountNamesSaveMessage {
+                            Text(message)
+                                .font(.caption)
+                                .foregroundStyle(message == ArchiveText.localized("Kontonamen wurden gespeichert.") ? .green : .red)
+                        }
                     }
-                    Text("Das Standardkonto wird beim Start und nach jedem Backup-Import angezeigt. Eigene Namen bleiben bei späteren Importen erhalten.")
+                    Text(ArchiveText.localized("Das Standardkonto wird beim Start und nach jedem Backup-Import angezeigt. Eigene Namen bleiben bei späteren Importen erhalten."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Einstellungen")
+            .navigationTitle(ArchiveText.localized("Einstellungen"))
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") { model.showSettings = false }
+                    Button(ArchiveText.localized("Fertig")) { model.showSettings = false }
                         .keyboardShortcut(.defaultAction)
                 }
             }
         }
+        .environment(\.locale, ArchiveText.locale)
         .frame(width: 560, height: 650)
     }
 
@@ -399,7 +417,7 @@ struct ArchiveView: View {
                         Spacer(minLength: 4)
                         if let sentAt = result.sentAt { Text(sentAt, style: .date).font(.caption).foregroundStyle(.secondary) }
                     }
-                    Text(result.snippet.isEmpty ? "Nachricht ohne Text" : result.snippet)
+                    Text(result.snippet.isEmpty ? ArchiveText.localized("Nachricht ohne Text") : result.snippet)
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 .padding(.vertical, 3)
@@ -446,10 +464,10 @@ private struct ChatRow: View {
                         Text(date, style: .date).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
-                Text("\(chat.messageCount.formatted()) Nachrichten")
+                Text(ArchiveText.format("%@ Nachrichten", chat.messageCount.formatted()))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if chat.sourceChatIDs.count > 1 {
-                    Text("\(chat.sourceChatIDs.count) Chats zusammengeführt")
+                    Text(ArchiveText.format("%@ Chats zusammengeführt", String(chat.sourceChatIDs.count)))
                         .font(.caption2).foregroundStyle(.green).lineLimit(1)
                 }
             }
@@ -470,10 +488,10 @@ private struct ConversationView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(chat.title).font(.title3.weight(.semibold))
                     HStack(spacing: 7) {
-                        Text("\(chat.messageCount.formatted()) Nachrichten")
+                        Text(ArchiveText.format("%@ Nachrichten", chat.messageCount.formatted()))
                             .font(.caption).foregroundStyle(.secondary)
                         if chat.sourceChatIDs.count > 1 {
-                            Text("· \(chat.sourceChatIDs.count) Chats zusammengeführt")
+                            Text(ArchiveText.format("· %@ Chats zusammengeführt", String(chat.sourceChatIDs.count)))
                                 .font(.caption).foregroundStyle(.green)
                         }
                     }
@@ -706,7 +724,7 @@ private struct MessageBubble: View {
     private var senderLabel: String {
         if let name = message.senderName, !isTechnicalSenderID(name) { return name }
         if let number = phoneNumber(from: message.senderJID) { return number }
-        return "Unbekannter Teilnehmer"
+        return ArchiveText.localized("Unbekannter Teilnehmer")
     }
 
     private func isTechnicalSenderID(_ value: String) -> Bool {
@@ -764,7 +782,7 @@ private struct MessageBubble: View {
                             if isAvailable, let fileURL { onOpenAttachment(fileURL) }
                         } label: {
                             Label(
-                                isAvailable ? attachment.displayName : "\(attachment.displayName) (nicht im Backup)",
+                                isAvailable ? attachment.displayName : ArchiveText.format("%@ (nicht im Backup)", attachment.displayName),
                                 systemImage: isAvailable ? attachment.systemImage : "exclamationmark.triangle"
                             )
                             .font(.caption)
@@ -772,12 +790,15 @@ private struct MessageBubble: View {
                         }
                         .buttonStyle(.borderless)
                         .disabled(!isAvailable)
-                        .help(isAvailable ? "Anhang in der Vorschau öffnen" : "Diese Datei ist im ausgewählten Backup nicht vorhanden")
+                        .help(ArchiveText.localized(isAvailable ? "Anhang in der Vorschau öffnen" : "Diese Datei ist im ausgewählten Backup nicht vorhanden"))
                     }
                 }
                 HStack(spacing: 6) {
                     if !visibleMedia.isEmpty {
-                        Label("\(visibleMedia.count) \(visibleMedia.count == 1 ? "Anhang" : "Anhänge")", systemImage: "paperclip")
+                        Label(
+                            ArchiveText.format(visibleMedia.count == 1 ? "%@ Anhang" : "%@ Anhänge", String(visibleMedia.count)),
+                            systemImage: "paperclip"
+                        )
                     }
                     if let date = message.sentAt {
                         Text(date.formatted(date: .abbreviated, time: .shortened))
@@ -797,9 +818,9 @@ private struct MessageBubble: View {
     }
 
     private var fallbackText: String {
-        if message.messageType == 10 { return isGroupChat ? "Gruppenereignis" : "Ereignis (Typ 10)" }
-        if let type = message.messageType { return "Nachricht oder Ereignis (Typ \(type))" }
-        return "Nachricht ohne Text"
+        if message.messageType == 10 { return ArchiveText.localized(isGroupChat ? "Gruppenereignis" : "Ereignis (Typ 10)") }
+        if let type = message.messageType { return ArchiveText.format("Nachricht oder Ereignis (Typ %lld)", type) }
+        return ArchiveText.localized("Nachricht ohne Text")
     }
 
     private var pollCard: some View {
@@ -857,7 +878,7 @@ private struct VoiceMessageCard: View {
                     .frame(width: 34, height: 34)
                     .background(Color.green.opacity(0.13), in: Circle())
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(isAvailable ? "Sprachnachricht" : "Sprachnachricht (nicht im Backup)")
+                    Text(ArchiveText.localized(isAvailable ? "Sprachnachricht" : "Sprachnachricht (nicht im Backup)"))
                         .font(.subheadline.weight(.medium))
                         .lineLimit(1)
                     HStack(spacing: 2) {
@@ -866,7 +887,7 @@ private struct VoiceMessageCard: View {
                                 .fill(Color.green.opacity(isAvailable ? 0.8 : 0.35))
                                 .frame(width: 3, height: height)
                         }
-                        Text("  \(isAvailable ? "Audio öffnen" : "nicht verfügbar")")
+                        Text("  \(ArchiveText.localized(isAvailable ? "Audio öffnen" : "nicht verfügbar"))")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -882,7 +903,7 @@ private struct VoiceMessageCard: View {
         }
         .buttonStyle(.plain)
         .disabled(!isAvailable)
-        .help(isAvailable ? "Sprachnachricht in der zugeordneten App öffnen" : "Diese Audiodatei ist nicht im Backup vorhanden")
+        .help(ArchiveText.localized(isAvailable ? "Sprachnachricht in der zugeordneten App öffnen" : "Diese Audiodatei ist nicht im Backup vorhanden"))
     }
 }
 
@@ -919,7 +940,7 @@ private struct ImageAttachmentPreview: View {
             }
         }
         .buttonStyle(.plain)
-        .help("Bild in der Vorschau öffnen")
+        .help(ArchiveText.localized("Bild in der Vorschau öffnen"))
         .task(id: url) { await thumbnailModel.load(url: url) }
     }
 }

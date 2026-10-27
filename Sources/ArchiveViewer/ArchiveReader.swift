@@ -7,8 +7,8 @@ enum ArchiveReaderError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .open(let message): "Archiv konnte nicht geöffnet werden: \(message)"
-        case .query(let message): "Archivabfrage fehlgeschlagen: \(message)"
+        case .open(let message): ArchiveText.format("Archiv konnte nicht geöffnet werden: %@", message)
+        case .query(let message): ArchiveText.format("Archivabfrage fehlgeschlagen: %@", message)
         }
     }
 }
@@ -29,7 +29,6 @@ final class ArchiveReader {
                 result = Self.withDatabase(databaseURL) { database in
                 let accountColumnsExist = Self.hasColumn(database, table: "chats", column: "account_id")
                 let accountFields = accountColumnsExist ? "c.account_id, c.account_name" : "'primary', 'Hauptkonto'"
-                let mirrorPredicate = accountColumnsExist ? Self.nonMirroredMessagePredicate : "1"
                 let sql = """
                 SELECT c.id, c.title, c.jid, \(accountFields), c.session_type, COUNT(m.id), MAX(m.sent_at)
                 FROM chats AS c
@@ -37,9 +36,9 @@ final class ArchiveReader {
                     AND m.message_type != 6
                     AND m.message_type != 66
                     AND (m.message_type != 10 OR c.session_type = 1)
-                    AND \(mirrorPredicate)
                 WHERE c.session_type != 5
                   AND c.jid NOT LIKE '%@newsletter'
+                  AND c.jid NOT IN ('0@status', '0@s.whatsapp.net', 'status@broadcast')
                 GROUP BY c.id
                 HAVING COUNT(m.id) > 0
                 ORDER BY MAX(m.sent_at) DESC, c.title COLLATE NOCASE
@@ -50,10 +49,10 @@ final class ArchiveReader {
                 while sqlite3_step(statement) == SQLITE_ROW {
                     chats.append(ChatSummary(
                         id: Self.string(statement, 0) ?? "",
-                        title: Self.string(statement, 1) ?? "Unbenannter Chat",
+                        title: Self.string(statement, 1) ?? ArchiveText.localized("Unbenannter Chat"),
                         jid: Self.string(statement, 2) ?? "",
                         accountID: Self.string(statement, 3) ?? "primary",
-                        accountName: Self.string(statement, 4) ?? "Hauptkonto",
+                        accountName: ArchiveText.accountName(Self.string(statement, 4) ?? "Hauptkonto"),
                         sessionType: Self.optionalInt(statement, 5),
                         messageCount: Int(sqlite3_column_int64(statement, 6)),
                         latestMessageAt: Self.optionalDate(statement, 7),
@@ -73,7 +72,7 @@ final class ArchiveReader {
         var database: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
         guard sqlite3_open_v2(url.path, &database, flags, nil) == SQLITE_OK, let database else {
-            let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? "Datei fehlt"
+            let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? ArchiveText.localized("Datei fehlt")
             if let database { sqlite3_close(database) }
             throw ArchiveReaderError.open(message)
         }
@@ -90,7 +89,7 @@ final class ArchiveReader {
         guard status == SQLITE_OK else {
             let message = errorMessage.map { String(cString: $0) } ?? String(cString: sqlite3_errmsg(database))
             sqlite3_free(errorMessage)
-            throw ArchiveReaderError.query("Index für doppelte Kontonachrichten konnte nicht vorbereitet werden: \(message)")
+            throw ArchiveReaderError.query(ArchiveText.format("Index für doppelte Kontonachrichten konnte nicht vorbereitet werden: %@", message))
         }
         sqlite3_free(errorMessage)
     }
@@ -105,7 +104,8 @@ final class ArchiveReader {
         queue.async { [databaseURL] in
             let result = Self.withDatabase(databaseURL) { database in
                 guard !chatIDs.isEmpty else { return [ArchivedMessage]() }
-                let mirrorPredicate = Self.hasColumn(database, table: "chats", column: "account_id")
+                let hasAccountColumns = Self.hasColumn(database, table: "chats", column: "account_id")
+                let mirrorPredicate = hasAccountColumns && chatIDs.count > 1
                     ? Self.nonMirroredMessagePredicate : "1"
                 let chatPlaceholders = Array(repeating: "?", count: chatIDs.count).joined(separator: ",")
                 let chatBindings = chatIDs.map(Binding.text)
@@ -161,6 +161,7 @@ final class ArchiveReader {
                   AND (m.message_type != 10 OR c.session_type = 1)
                   AND COALESCE(c.session_type, -1) != 5
                   AND c.jid NOT LIKE '%@newsletter'
+                  AND c.jid NOT IN ('0@status', '0@s.whatsapp.net', 'status@broadcast')
                   AND \(mirrorPredicate)
                 ORDER BY m.sent_at DESC, m.id DESC
                 LIMIT 100
@@ -174,9 +175,9 @@ final class ArchiveReader {
                     results.append(MessageSearchResult(
                         id: Self.string(statement, 0) ?? "",
                         chatID: Self.string(statement, 1) ?? "",
-                        chatTitle: Self.string(statement, 2) ?? "Unbenannter Chat",
+                        chatTitle: Self.string(statement, 2) ?? ArchiveText.localized("Unbenannter Chat"),
                         sentAt: Self.optionalDate(statement, 3),
-                        snippet: Self.string(statement, 4) ?? "Nachricht ohne Text"
+                        snippet: Self.string(statement, 4) ?? ArchiveText.localized("Nachricht ohne Text")
                     ))
                 }
                 return results
@@ -218,7 +219,7 @@ final class ArchiveReader {
         var database: OpaquePointer?
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
         guard sqlite3_open_v2(url.path, &database, flags, nil) == SQLITE_OK, let database else {
-            let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? "Datei fehlt"
+            let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? ArchiveText.localized("Datei fehlt")
             if let database { sqlite3_close(database) }
             return .failure(ArchiveReaderError.open(message))
         }
