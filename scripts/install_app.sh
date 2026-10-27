@@ -11,7 +11,7 @@ cd "$PROJECT_DIR"
 
 mkdir -p "$HOME/Applications" "$SUPPORT_DIR"
 cp "$PROJECT_DIR/requirements.txt" "$SUPPORT_DIR/requirements.txt"
-for script in extract_chat_database.py import_chat_archive.py backup_archive.py restore_archive.py macos_keychain.py; do
+for script in extract_chat_database.py import_chat_archive.py whatsapp_metadata.py backup_archive.py restore_archive.py macos_keychain.py; do
     cp "$PROJECT_DIR/$script" "$SUPPORT_DIR/$script"
 done
 

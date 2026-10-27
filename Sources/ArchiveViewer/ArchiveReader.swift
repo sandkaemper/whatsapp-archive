@@ -113,18 +113,18 @@ final class ArchiveReader {
                    let anchorDate = try Self.messageDate(database, id: aroundMessageID) {
                     let older = try Self.readMessages(
                         database,
-                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND m.message_type != 66 AND (m.message_type != 10 OR c.session_type = 1) AND \(mirrorPredicate) AND (m.sent_at < ? OR (m.sent_at = ? AND m.id <= ?)) ORDER BY m.sent_at DESC, m.id DESC LIMIT 100",
+                        sql: Self.messageSelect(database) + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND m.message_type != 66 AND (m.message_type != 10 OR c.session_type = 1) AND \(mirrorPredicate) AND (m.sent_at < ? OR (m.sent_at = ? AND m.id <= ?)) ORDER BY m.sent_at DESC, m.id DESC LIMIT 100",
                         bindings: chatBindings + [.double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
                     ).reversed()
                     let newer = try Self.readMessages(
                         database,
-                        sql: Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND m.message_type != 66 AND (m.message_type != 10 OR c.session_type = 1) AND \(mirrorPredicate) AND (m.sent_at > ? OR (m.sent_at = ? AND m.id > ?)) ORDER BY m.sent_at ASC, m.id ASC LIMIT 100",
+                        sql: Self.messageSelect(database) + " WHERE m.chat_id IN (\(chatPlaceholders)) AND m.message_type != 6 AND m.message_type != 66 AND (m.message_type != 10 OR c.session_type = 1) AND \(mirrorPredicate) AND (m.sent_at > ? OR (m.sent_at = ? AND m.id > ?)) ORDER BY m.sent_at ASC, m.id ASC LIMIT 100",
                         bindings: chatBindings + [.double(anchorDate.timeIntervalSince1970), .double(anchorDate.timeIntervalSince1970), .text(aroundMessageID)]
                     )
                     return Array(older) + newer
                 }
 
-                var sql = Self.messageSelect + " WHERE m.chat_id IN (\(chatPlaceholders))"
+                var sql = Self.messageSelect(database) + " WHERE m.chat_id IN (\(chatPlaceholders))"
                 var bindings: [Binding] = chatBindings
                 sql += " AND m.message_type != 6"
                 sql += " AND m.message_type != 66"
@@ -185,10 +185,11 @@ final class ArchiveReader {
         }
     }
 
-    private static let messageSelect = """
-    SELECT m.id, m.chat_id, m.sender_jid, m.sender_name, m.sent_at, m.message_type, m.is_from_me, m.text, m.poll_data
-    FROM messages AS m JOIN chats AS c ON c.id = m.chat_id
-    """
+    private static func messageSelect(_ database: OpaquePointer) -> String {
+        let quoteFields = hasColumn(database, table: "messages", column: "quoted_text")
+            ? "m.quoted_text, m.quoted_sender" : "NULL, NULL"
+        return "SELECT m.id, m.chat_id, m.sender_jid, m.sender_name, m.sent_at, m.message_type, m.is_from_me, m.text, m.poll_data, \(quoteFields) FROM messages AS m JOIN chats AS c ON c.id = m.chat_id"
+    }
 
     // Stanza IDs are shared between WhatsApp account databases for mirrored
     // conversations. Keep the primary copy, and otherwise keep one stable
@@ -274,6 +275,8 @@ final class ArchiveReader {
                 isFromMe: sqlite3_column_int(statement, 6) != 0,
                 text: string(statement, 7),
                 poll: string(statement, 8).flatMap { try? JSONDecoder().decode(ArchivedPoll.self, from: Data($0.utf8)) },
+                quotedText: string(statement, 9),
+                quotedSender: string(statement, 10),
                 media: []
             ))
         }
@@ -312,6 +315,8 @@ final class ArchiveReader {
                 isFromMe: message.isFromMe,
                 text: message.text,
                 poll: message.poll,
+                quotedText: message.quotedText,
+                quotedSender: message.quotedSender,
                 media: mediaByMessage[message.id] ?? []
             )
         }

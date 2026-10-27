@@ -54,19 +54,14 @@ class ArchiveBackupTests(unittest.TestCase):
 
     def run_backup(self, source_root: Path, target: Path, password: str = "test-password") -> None:
         with contextlib.ExitStack() as stack:
-            stack.enter_context(mock.patch.object(backup_archive, "ROOT", source_root))
-            stack.enter_context(mock.patch.object(backup_archive, "DB", source_root / "Archive/whatsapp-archive.sqlite"))
-            stack.enter_context(mock.patch.object(backup_archive, "MERGES", source_root / "Archive/chat-merges.json"))
-            stack.enter_context(mock.patch.object(backup_archive, "CHAT_NAMES", source_root / "Archive/chat-names.json"))
-            stack.enter_context(mock.patch.object(sys, "argv", ["backup_archive.py", str(target)]))
+            stack.enter_context(mock.patch.object(sys, "argv", ["backup_archive.py", str(target), str(source_root)]))
             stack.enter_context(mock.patch.object(sys, "stdin", self.password_input(password)))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             self.assertEqual(backup_archive.main(), 0)
 
     def run_restore(self, source: Path, target_root: Path, password: str = "test-password") -> None:
         with contextlib.ExitStack() as stack:
-            stack.enter_context(mock.patch.object(restore_archive, "ROOT", target_root))
-            stack.enter_context(mock.patch.object(sys, "argv", ["restore_archive.py", str(source)]))
+            stack.enter_context(mock.patch.object(sys, "argv", ["restore_archive.py", str(source), str(target_root)]))
             stack.enter_context(mock.patch.object(sys, "stdin", self.password_input(password)))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             self.assertEqual(restore_archive.main(), 0)
@@ -103,8 +98,9 @@ class ArchiveBackupTests(unittest.TestCase):
         self.run_backup(source_root, backup_file)
 
         with contextlib.ExitStack() as stack:
-            stack.enter_context(mock.patch.object(restore_archive, "ROOT", restored_root))
-            stack.enter_context(mock.patch.object(sys, "argv", ["restore_archive.py", str(backup_file)]))
+            stack.enter_context(mock.patch.object(
+                sys, "argv", ["restore_archive.py", str(backup_file), str(restored_root)]
+            ))
             stack.enter_context(mock.patch.object(sys, "stdin", self.password_input("incorrect-password")))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             with self.assertRaises(ValueError):

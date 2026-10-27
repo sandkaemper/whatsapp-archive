@@ -40,6 +40,8 @@ struct ArchivedMessage: Identifiable, Hashable {
     let isFromMe: Bool
     let text: String?
     let poll: ArchivedPoll?
+    let quotedText: String?
+    let quotedSender: String?
     let media: [ArchivedMedia]
 
     var isProtobufOnlyContainer: Bool {

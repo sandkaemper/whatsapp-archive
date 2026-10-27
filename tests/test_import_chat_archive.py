@@ -39,7 +39,8 @@ class ArchiveImportTests(unittest.TestCase):
                 ZMEDIAITEM INTEGER, ZGROUPMEMBER INTEGER, ZMESSAGEINFO INTEGER
             );
             CREATE TABLE ZWAMEDIAITEM (
-                Z_PK INTEGER PRIMARY KEY, ZMEDIALOCALPATH TEXT, ZFILESIZE INTEGER, ZTITLE TEXT
+                Z_PK INTEGER PRIMARY KEY, ZMEDIALOCALPATH TEXT, ZFILESIZE INTEGER, ZTITLE TEXT,
+                ZMETADATA BLOB
             );
             CREATE TABLE ZWAGROUPMEMBER (
                 Z_PK INTEGER PRIMARY KEY, ZMEMBERJID TEXT, ZFIRSTNAME TEXT, ZCONTACTNAME TEXT
@@ -165,6 +166,28 @@ class ArchiveImportTests(unittest.TestCase):
             self.assertEqual(
                 database.execute("SELECT text FROM messages WHERE source_stanza_id='new-message'").fetchone()[0],
                 "Neu seit dem letzten Backup",
+            )
+
+    def test_import_resolves_reply_metadata_from_media_protobuf(self) -> None:
+        source = self.create_source(
+            "quoted.sqlite", "friend@s.whatsapp.net", [
+                (1, "parent-stanza", 1_000, 0, "Original question", "491234567890@s.whatsapp.net"),
+                (2, "reply-stanza", 1_001, 1, "My answer", None),
+            ]
+        )
+        with sqlite3.connect(source) as database:
+            stanza = b"parent-stanza"
+            metadata = bytes([0x2A, len(stanza)]) + stanza
+            database.execute("INSERT INTO ZWAMEDIAITEM VALUES(100,NULL,NULL,NULL,NULL)")
+            database.execute("INSERT INTO ZWAMEDIAITEM VALUES(101,NULL,NULL,NULL,?)", (metadata,))
+            database.execute("UPDATE ZWAMESSAGE SET ZMEDIAITEM=100 WHERE Z_PK=1")
+            database.execute("UPDATE ZWAMESSAGE SET ZMEDIAITEM=101 WHERE Z_PK=2")
+
+        self.run_import(source, "primary", "Hauptkonto")
+        with sqlite3.connect(self.archive) as database:
+            self.assertEqual(
+                database.execute("SELECT quoted_text,quoted_sender FROM messages WHERE source_stanza_id='reply-stanza'").fetchone(),
+                ("Original question", "491234567890"),
             )
 
 

@@ -27,7 +27,7 @@ ditto "$APP_DIR" "$STAGING_DIR/WhatsApp-Archiv.app"
 ln -s /Applications "$STAGING_DIR/Applications"
 cp "$PROJECT_DIR/docs/benutzerhandbuch.html" "$STAGING_DIR/Benutzerhandbuch.html"
 cp "$PROJECT_DIR/requirements.txt" "$STAGING_DIR/Support/requirements.txt"
-for script in extract_chat_database.py import_chat_archive.py backup_archive.py restore_archive.py macos_keychain.py; do
+for script in extract_chat_database.py import_chat_archive.py whatsapp_metadata.py backup_archive.py restore_archive.py macos_keychain.py; do
     cp "$PROJECT_DIR/$script" "$STAGING_DIR/Support/$script"
 done
 cp "$PROJECT_DIR/scripts/distribution_install.command" "$STAGING_DIR/Installieren.command"

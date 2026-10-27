@@ -738,12 +738,17 @@ private struct MessageBubble: View {
                 }
                 if message.messageType == 46 {
                     pollCard
-                } else if let text = message.text, !text.isEmpty {
+                } else {
+                    if let quoted = message.quotedText?.trimmingCharacters(in: .whitespacesAndNewlines), !quoted.isEmpty {
+                        quotedMessageCard(quoted)
+                    }
+                    if let text = message.text, !text.isEmpty {
                     Text(text)
                         .font(.body).textSelection(.enabled).frame(maxWidth: 620, alignment: .leading)
-                } else if visibleMedia.isEmpty && message.media.isEmpty {
-                    Text(fallbackText)
-                        .font(.body).textSelection(.enabled).frame(maxWidth: 620, alignment: .leading)
+                    } else if visibleMedia.isEmpty && message.media.isEmpty {
+                        Text(fallbackText)
+                            .font(.body).textSelection(.enabled).frame(maxWidth: 620, alignment: .leading)
+                    }
                 }
                 ForEach(visibleMedia) { attachment in
                     let fileURL = attachment.fileURL
@@ -817,6 +822,23 @@ private struct MessageBubble: View {
             }
         }
         .frame(maxWidth: 620, alignment: .leading)
+    }
+
+    private func quotedMessageCard(_ quoted: String) -> some View {
+        HStack(spacing: 0) {
+            RoundedRectangle(cornerRadius: 2).fill(Color.accentColor).frame(width: 3)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(message.quotedSender ?? "Zitierte Nachricht")
+                    .font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor).lineLimit(1)
+                Text(quoted).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.leading, 8).padding(.vertical, 6)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: 620, alignment: .leading)
+        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
     }
 }
 
