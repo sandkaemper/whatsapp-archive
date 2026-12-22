@@ -11,6 +11,7 @@ let package = Package(
     targets: [
         .systemLibrary(name: "CSQLite"),
         .executableTarget(name: "BackupScanner"),
-        .executableTarget(name: "ArchiveViewer", dependencies: ["CSQLite"])
+        .executableTarget(name: "ArchiveViewer", dependencies: ["CSQLite"]),
+        .testTarget(name: "ArchiveViewerTests", dependencies: ["ArchiveViewer"], path: "swift-tests")
     ]
 )

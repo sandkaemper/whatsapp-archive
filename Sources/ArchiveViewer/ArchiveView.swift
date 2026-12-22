@@ -9,6 +9,7 @@ struct ArchiveView: View {
     @State private var chatNameDraft = ""
     @State private var showRenameChat = false
     @AppStorage("preferredLanguage") private var preferredLanguage = "automatic"
+    @AppStorage(UpdateController.automaticCheckKey) private var checksForUpdates = true
 
     var body: some View {
         NavigationSplitView {
@@ -268,6 +269,15 @@ struct ArchiveView: View {
                         Text("English").tag("en")
                     }
                     Text(ArchiveText.localized("Bei automatischer Auswahl folgt die App der Mac-Sprache. Für nicht unterstützte Sprachen wird Englisch verwendet."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section(ArchiveText.localized("Updates")) {
+                    Toggle(ArchiveText.localized("Beim Start nach Updates suchen"), isOn: $checksForUpdates)
+                    Button(ArchiveText.localized("Nach Updates suchen …"), systemImage: "arrow.down.circle") {
+                        closeSettingsThen { UpdateController.shared.check(userInitiated: true) }
+                    }
+                    Text(ArchiveText.localized("Dabei wird nur die neueste Versionsnummer bei GitHub abgefragt. Installiert wird erst nach deiner Zustimmung."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

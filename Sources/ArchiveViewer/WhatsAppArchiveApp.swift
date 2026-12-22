@@ -15,6 +15,13 @@ struct WhatsAppArchiveApp: App {
                 .frame(minWidth: 900, minHeight: 600)
         }
         .defaultSize(width: 1180, height: 760)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button(ArchiveText.localized("Nach Updates suchen …")) {
+                    UpdateController.shared.check(userInitiated: true)
+                }
+            }
+        }
     }
 }
 
@@ -24,6 +31,7 @@ private final class ArchiveApplicationDelegate: NSObject, NSApplicationDelegate 
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
             self.bringMainWindowForward()
+            UpdateController.shared.applicationDidLaunch()
         }
     }
 
