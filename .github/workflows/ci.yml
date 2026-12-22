@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']
   pull_request:
     branches: [main]
 
@@ -18,5 +18,7 @@ jobs:
         run: python3 -m pip install pyzipper==0.3.6
       - name: Run import, deduplication, backup and restore tests
         run: python3 -m unittest discover -s tests -v
-      - name: Build macOS app
-        run: swift build -c release --product whatsapp-archive
+      - name: Run Swift tests
+        run: swift test
+      - name: Build update package
+        run: ./scripts/package_update.sh

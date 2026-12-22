@@ -21,6 +21,7 @@ WhatsAppArchive ist eine lokale macOS-App zum Einlesen und Durchsuchen von Whats
 - Backup-Passwort im macOS-Schlüsselbund speichern.
 - Archivspeicherort ändern; neue Installationen verwenden standardmäßig einen lokalen Ordner außerhalb von „Dokumente“ und iCloud Drive.
 - Vollständige Archiv-Sicherungen als ZIP erstellen und validierte Sicherungen wiederherstellen.
+- Beim Start nach einer neuen Version suchen und sie nach Zustimmung installieren.
 
 ## Build und Start
 
@@ -75,7 +76,15 @@ Der Standardordner neuer Installationen ist `~/Library/Application Support/Whats
 
 Eine ZIP-Sicherung enthält einen konsistenten SQLite-Snapshot, Medien, Chat-Zusammenführungen und eigene Chat-Anzeigenamen. Beim Erstellen wird zweimal ein mindestens acht Zeichen langes Passwort abgefragt; beim Wiederherstellen muss dasselbe Passwort eingegeben werden. Die ZIP-Einträge werden mit WinZip AES-256 verschlüsselt. Das Passwort wird nicht gespeichert oder in die Kommandozeile geschrieben. Ein zufälliger Salt und PBKDF2-HMAC-SHA-256 mit 600.000 Runden leiten den Verschlüsselungsschlüssel ab. Während Sicherung und Wiederherstellung zeigt die App Prozentfortschritt und den aktuellen Arbeitsschritt an. Ein Manifest mit SHA-256-Prüfsummen schützt vor beschädigten oder unvollständigen Sicherungen. Die Wiederherstellung validiert Datenbankstruktur und Prüfsummen vor dem Austausch; bei einem Fehler beim Austausch wird der vorherige Archivstand zurückgesetzt. Wiederherstellen ersetzt die aktuelle Archivdatenbank, Medien, Zusammenführungen und eigene Chat-Anzeigenamen.
 
-Zusammenführungen und eigene Chat-Anzeigenamen liegen getrennt von den importierten Quelldaten und bleiben dadurch bei weiteren Importen erhalten. Eine ZIP-Sicherung enthält auch diese Einstellungen. Das Archiv enthält private Nachrichten und Medien; die Dateien werden lokal mit restriktiven Zugriffsrechten angelegt. Es gibt keine Synchronisierung oder Übertragung durch die App.
+Zusammenführungen und eigene Chat-Anzeigenamen liegen getrennt von den importierten Quelldaten und bleiben dadurch bei weiteren Importen erhalten. Eine ZIP-Sicherung enthält auch diese Einstellungen. Das Archiv enthält private Nachrichten und Medien; die Dateien werden lokal mit restriktiven Zugriffsrechten angelegt. Es gibt keine Synchronisierung oder Übertragung von Archivdaten durch die App. Für die Updateprüfung fragt sie beim Start die neueste Version bei GitHub ab; das lässt sich in den Einstellungen abschalten.
+
+## Updates
+
+Beim Start vergleicht die installierte App ihre Version mit dem neuesten GitHub-Release. Gibt es eine neuere, kann der Nutzer sie installieren, auf später verschieben oder überspringen. Über **WhatsApp-Archiv → Nach Updates suchen …** oder die Einstellungen lässt sich jederzeit manuell suchen. Entwicklungsstarts aus `.build` prüfen nicht automatisch.
+
+Vor der Installation prüft die App SHA-256-Prüfsumme, Bundle-ID, Version und Signatur-Integrität des Pakets. Danach beendet sie sich, `apply_update.sh` tauscht App und Hilfsskripte aus und startet die neue Version. Schlägt der Austausch fehl, wird die vorherige Version wiederhergestellt; das Protokoll liegt in `~/Library/Application Support/WhatsAppArchive/update.log`. Das Archiv wird nicht verändert.
+
+Neue Releases erzeugt `.github/workflows/release.yml`, sobald auf `main` eine `VERSION` ohne zugehöriges Release liegt. Das Repository muss öffentlich sein, damit die App Releases ohne Anmeldung abrufen kann.
 
 ## Technische Komponenten
 

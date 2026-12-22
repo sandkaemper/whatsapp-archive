@@ -36,7 +36,13 @@ final class ArchiveViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var errorMessage: String?
     @Published var highlightedMessageID: String?
-    @Published var isImportingBackup = false
+    @Published var isImportingBackup = false {
+        didSet {
+            if oldValue != isImportingBackup {
+                UpdateController.shared.archiveOperationChanged(isRunning: isImportingBackup)
+            }
+        }
+    }
     @Published var backupImportStatus = ""
     @Published private(set) var backupImportProgress = 0.0
     @Published var backupImportResult = ""
