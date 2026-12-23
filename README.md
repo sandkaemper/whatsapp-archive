@@ -25,7 +25,7 @@ WhatsAppArchive ist eine lokale macOS-App zum Einlesen und Durchsuchen von Whats
 
 ## Build und Start
 
-Das deutschsprachige [Benutzerhandbuch](docs/benutzerhandbuch.html) beschreibt Finder-Backups, Import, Archiv-Sicherung und Wiederherstellung.
+Das deutschsprachige [Benutzerhandbuch](docs/benutzerhandbuch.html) beschreibt Finder-Backups, Import, Archiv-Sicherung und Wiederherstellung. Die Bilder darin erzeugt `docs/screenshots/capture.sh` auf einem Mac mit erfundenen Chats; der Workflow „Screenshots“ übernimmt das auf GitHub.
 
 Voraussetzungen: macOS 14 oder neuer und Xcode Command Line Tools. Für den Backup-Import wird zusätzlich Python 3 mit `iphone-backup-decrypt==0.11.2` benötigt.
 

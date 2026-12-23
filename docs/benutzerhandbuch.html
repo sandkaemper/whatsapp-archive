@@ -65,6 +65,11 @@
     .mini { padding: 17px; border: 1px solid var(--line); border-radius: 14px; background: var(--page); }
     .mini h3 { margin: 0 0 7px; }
     .small { color: var(--muted); font-size: .92rem; }
+    figure { margin: 22px 0; }
+    figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }
+    figure.dialog { text-align: center; }
+    figure.dialog img { width: auto; max-width: 100%; margin: 0 auto; }
+    figcaption { margin-top: 8px; color: var(--muted); font-size: .9rem; }
     footer { padding: 22px 10px 0; color: var(--muted); text-align: center; font-size: .9rem; }
     @media (max-width: 640px) {
       .hero { padding: 40px 0 34px; }
@@ -72,7 +77,22 @@
       .two-col { grid-template-columns: 1fr; }
       section.card { border-radius: 14px; }
     }
-    @media (prefers-color-scheme: dark) {
+    @media print {
+      @page { size: A4; margin: 14mm; }
+      body { background: #fff; font-size: 11pt; }
+      .hero { padding: 28px 24px; border-radius: 12px; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      .hero-inner, main { width: 100%; }
+      .quicknav, section.card { box-shadow: none; }
+      section.card { padding: 0; border: 0; margin: 26px 0; }
+      h2, h3 { break-after: avoid; }
+      figure, .callout, .mini, li { break-inside: avoid; }
+      figure { margin: 12px 0; }
+      .steps li { margin: 6px 0; min-height: 34px; }
+      .steps li::before { top: 2px; width: 30px; height: 30px; }
+      figure img { max-height: 78mm; width: auto; max-width: 100%; margin: 0 auto; }
+      figcaption { text-align: center; }
+    }
+    @media screen and (prefers-color-scheme: dark) {
       :root { --ink: #edf5ef; --muted: #a7b5ab; --paper: #202923; --page: #141a16; --line: #35443a; --note: #203b2a; --warn: #40351f; --shadow: 0 16px 50px #0003; --green-dark: #83e69f; }
       .callout.warning { color: #fff1cd; }
     }
@@ -83,25 +103,58 @@
     <div class="hero-inner">
       <p class="eyebrow">Benutzerhandbuch</p>
       <h1>WhatsApp-Chats lokal archivieren</h1>
-      <p>Vom verschlüsselten iPhone-Backup im Finder bis zur passwortgeschützten Archivdatei: Diese Anleitung führt durch den vollständigen Ablauf.</p>
+      <p>Vom verschlüsselten iPhone-Backup im Finder bis zur passwortgeschützten Archivdatei: Diese Anleitung führt durch den vollständigen Ablauf. Alle Chats auf den Bildern sind erfunden.</p>
     </div>
   </header>
 
   <main>
     <nav class="quicknav" aria-label="Inhaltsverzeichnis">
-      <a href="#finder-backup">1. Finder-Backup</a>
-      <a href="#backup-ort">2. Speicherort</a>
-      <a href="#archiv-speicherort">Archivspeicherort</a>
+      <a href="#ueberblick">Überblick</a>
+      <a href="#installation">1. Installieren</a>
+      <a href="#finder-backup">2. Finder-Backup</a>
       <a href="#import">3. Einlesen</a>
-      <a href="#chat-funktionen">Chats lesen und verwalten</a>
-      <a href="#archivieren">4. Archiv sichern</a>
-      <a href="#wiederherstellen">5. Wiederherstellen</a>
-      <a href="#installation">Installation</a>
-      <a href="#dateien">Dateien & Hilfe</a>
+      <a href="#chat-funktionen">4. Lesen und suchen</a>
+      <a href="#ordnen">5. Chats ordnen</a>
+      <a href="#archivieren">6. Archiv sichern</a>
+      <a href="#wiederherstellen">7. Wiederherstellen</a>
+      <a href="#updates">8. Updates</a>
+      <a href="#einstellungen">9. Einstellungen</a>
+      <a href="#hilfe">Hilfe</a>
     </nav>
 
+    <section class="card" id="ueberblick">
+      <h2>Überblick</h2>
+      <p>WhatsApp-Archiv holt deine Chats aus einem iPhone-Backup und bewahrt sie auf dem Mac auf. Dort kannst du sie lesen und durchsuchen, auch wenn du sie auf dem iPhone später löschst. Die App verändert weder das iPhone noch das Backup.</p>
+      <figure>
+        <img src="images/uebersicht.png" width="1120" height="780" alt="Hauptfenster: links die Chatliste, rechts der geöffnete Chat mit Text, Bild und zitierter Antwort">
+        <figcaption>Links wählst du einen Chat, rechts liest du den Verlauf.</figcaption>
+      </figure>
+      <ul>
+        <li><strong>Suchfeld:</strong> durchsucht Chatnamen und Nachrichten.</li>
+        <li><strong>WhatsApp-Konto:</strong> erscheint nur, wenn dein Archiv mehrere Konten enthält.</li>
+        <li><strong>Einstellungen:</strong> Backup einlesen, Archiv sichern, Updates, Speicherort und Konten.</li>
+        <li><strong>Zeitraum:</strong> zeigt nur Nachrichten bestimmter Tage.</li>
+        <li><strong>Menü ⋯:</strong> führt zwei Chats zusammen.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="installation">
+      <h2>1. App installieren</h2>
+      <p>Du brauchst macOS 14 oder neuer, eine Internetverbindung und die kostenlosen Xcode Command Line Tools von Apple. Fehlen die Tools, installierst du sie im Programm <strong>Terminal</strong> mit <code>xcode-select --install</code>.</p>
+      <ol class="steps">
+        <li>Öffne das <strong>Terminal</strong>.</li>
+        <li>Füge diesen Befehl ein und drücke die Eingabetaste:
+          <code class="path">git clone https://github.com/sandkaemper/whatsapp-archive.git ~/whatsapp-archive &amp;&amp; cd ~/whatsapp-archive &amp;&amp; ./scripts/install_app.sh</code></li>
+        <li>Warte, bis „Installiert und gestartet“ erscheint. Die App öffnet sich von selbst.</li>
+      </ol>
+      <p>Die App liegt danach unter <code>~/Applications/WhatsApp-Archiv.app</code>. Das Terminal brauchst du nur für diese erste Installation, neue Versionen installiert die App <a href="#updates">auf Wunsch selbst</a>.</p>
+      <div class="callout">
+        <p><strong>Nicht nur die ZIP-Datei laden:</strong> Das Paket auf der GitHub-Releaseseite ist für die Updatefunktion gedacht. Ihm fehlt die Python-Umgebung, die zum Einlesen von Backups nötig ist.</p>
+      </div>
+    </section>
+
     <section class="card" id="finder-backup">
-      <h2>1. Ein verschlüsseltes Backup im Finder erstellen</h2>
+      <h2>2. Ein verschlüsseltes Backup im Finder erstellen</h2>
       <p>WhatsApp-Archiv liest ein lokales Finder-Backup aus. Ein iCloud-Backup kann die App nicht direkt einlesen. Für den Import muss das Finder-Backup verschlüsselt sein.</p>
       <ol class="steps">
         <li>Verbinde das iPhone per Kabel mit dem Mac und entsperre es.</li>
@@ -114,10 +167,7 @@
         <p><strong>Finder-Passwort merken:</strong> Dieses Passwort schützt das iPhone-Backup und wird beim ersten Import benötigt. Ohne das Passwort lässt sich ein verschlüsseltes Backup nicht auslesen. Es ist ein anderes Passwort als das optionale Passwort für die ZIP-Archiv-Sicherung.</p>
       </div>
       <p class="small">Die Bezeichnungen können je nach macOS-Version leicht abweichen. Apple beschreibt den Finder-Ablauf in der Anleitung <a href="https://support.apple.com/de-de/108796">„Ein Backup für dein iPhone oder iPad mit deinem Mac erstellen“</a>.</p>
-    </section>
-
-    <section class="card" id="backup-ort">
-      <h2>2. Wo liegt das Finder-Backup?</h2>
+      <h3>Wo liegt das Backup?</h3>
       <p>Finder-Backups liegen normalerweise in diesem Benutzerordner:</p>
       <code class="path">~/Library/Application Support/MobileSync/Backup/</code>
       <ol class="steps">
@@ -130,25 +180,19 @@
       <p class="small">Apple erläutert den Speicherort unter <a href="https://support.apple.com/de-de/108809">„Backups deines iPhone, iPad und iPod touch finden und verwalten“</a>.</p>
     </section>
 
-    <section class="card" id="archiv-speicherort">
-      <h2>Archivspeicherort festlegen</h2>
-      <p>Das lokale Archiv enthält die Chatdatenbank, importierte Medien und vorübergehend extrahierte Importdateien. Standardmäßig liegt es unter <code class="path">~/Library/Application Support/WhatsAppArchive/ArchiveData/</code>, damit diese großen Dateien nicht automatisch mit iCloud Drive synchronisiert werden.</p>
-      <ol class="steps">
-        <li>Öffne <strong>Einstellungen → Archivordner ändern …</strong>.</li>
-        <li>Wähle einen lokalen Ordner außerhalb von iCloud Drive. Vorhandene Archivdaten werden an den neuen Speicherort verschoben.</li>
-      </ol>
-      <p>Die passwortgeschützte ZIP-Sicherung bleibt davon getrennt: Beim Klick auf <strong>Archiv sichern</strong> bestimmst du im Speichern-Dialog jedes Mal selbst den Ablageort.</p>
-    </section>
-
     <section class="card" id="import">
       <h2>3. Backup in WhatsApp-Archiv einlesen</h2>
       <ol class="steps">
-        <li>Öffne <strong>WhatsApp-Archiv</strong> aus dem Ordner „Programme“.</li>
-        <li>Klicke links auf <strong>Einstellungen</strong> und dann auf <strong>Backup einlesen</strong>.</li>
+        <li>Öffne <strong>WhatsApp-Archiv</strong> aus dem Ordner <code>~/Applications</code> (im Finder: dein Benutzerordner → „Programme“).</li>
+        <li>Klicke links auf <strong>Einstellungen</strong> und dann unter „Backup und Archiv“ auf <strong>Backup einlesen</strong>.</li>
         <li>Wähle den Geräteordner, der <code>Manifest.db</code> und <code>Manifest.plist</code> enthält, und bestätige die Auswahl.</li>
         <li>Gib das <strong>Finder-Backup-Passwort</strong> ein, wenn du dazu aufgefordert wirst. macOS kann zusätzlich nach der Freigabe des lokal gespeicherten Passworts im Schlüsselbund fragen.</li>
         <li>Warte, bis Extraktion und Import abgeschlossen sind. Die App zeigt den Status und anschließend eine Ergebnisübersicht.</li>
       </ol>
+      <figure>
+        <img src="images/einstellungen.png" width="1120" height="780" alt="Einstellungsfenster mit den Abschnitten Sprache, Updates, Backup und Archiv">
+        <figcaption>„Backup einlesen“ findest du in den Einstellungen unter „Backup und Archiv“.</figcaption>
+      </figure>
       <div class="two-col">
         <div class="mini">
           <h3>Weitere Importe</h3>
@@ -159,24 +203,70 @@
           <p>Das lokale Archiv ist unabhängig vom iPhone. Ein späterer Import entfernt archivierte Nachrichten nicht, nur weil sie im neuen Backup fehlen.</p>
         </div>
       </div>
-      <p>Bei mehreren WhatsApp-Konten kannst du links das anzuzeigende Konto wählen. Das Standardkonto und die Kontonamen stellst du unter <strong>Einstellungen → WhatsApp-Konten</strong> ein.</p>
-      <p>Du kannst den Anzeigenamen eines Chats ändern, indem du den Chat in der linken Liste mit der rechten Maustaste anklickst und <strong>Anzeigenamen ändern</strong> wählst. Der Name wird lokal gespeichert und bleibt bei weiteren Importen erhalten. Über <strong>Originalnamen wiederherstellen</strong> kannst du die Änderung zurücknehmen.</p>
+      <p>Bei mehreren WhatsApp-Konten kannst du links das anzuzeigende Konto wählen. Das Standardkonto und die Kontonamen stellst du unter <a href="#einstellungen">Einstellungen → WhatsApp-Konten</a> ein.</p>
     </section>
 
     <section class="card" id="chat-funktionen">
-      <h2>Chats lesen, durchsuchen und verwalten</h2>
-      <ul>
-        <li>Das Suchfeld links findet Chats und Nachrichten. Wähle einen Nachrichtentreffer, um den Verlauf an dieser Stelle zu öffnen.</li>
-        <li>Im geöffneten Chat kannst du einen Zeitraum einstellen und mit <strong>Anwenden</strong> filtern. Ältere Nachrichten werden in Abschnitten nachgeladen.</li>
-        <li>Anhänge öffnest du über das Anhangsymbol. Bilder erscheinen, wenn verfügbar, direkt als Vorschau.</li>
-        <li>Über <strong>Weitere → Chats zusammenführen</strong> kannst du zwei Chatverläufe verbinden und einen sichtbaren Namen auswählen. Im selben Menü lässt sich die Zusammenführung später aufheben.</li>
-        <li>Für einen einzelnen Chat kannst du per Rechtsklick in der Chatliste einen Anzeigenamen vergeben. Die Namensänderung betrifft nur dieses lokale Archiv.</li>
-      </ul>
-      <p class="small">Systemereignisse vom Typ 6 sowie Ereignisse vom Typ 10 in Einzelchats werden ausgeblendet. In Gruppen zeigt die App Ereignisse vom Typ 10 als Gruppenereignisse. Nicht verfügbare Medien werden nicht in der Vorschau geöffnet.</p>
+      <h2>4. Chats lesen und durchsuchen</h2>
+      <p>Klicke links auf einen Chat. Ältere Nachrichten holst du oben im Verlauf mit <strong>Ältere Nachrichten laden</strong>. In Gruppen steht über jeder Nachricht, wer sie geschrieben hat. Umfragen zeigt die App mit Frage und Antwortmöglichkeiten.</p>
+      <figure>
+        <img src="images/gruppe.png" width="1120" height="780" alt="Gruppenchat mit Absendernamen, Umfrage, Dateianhang und zitierter Antwort">
+        <figcaption>Ein Gruppenchat mit Umfrage, Anhang und zitierter Antwort.</figcaption>
+      </figure>
+      <h3>Anhänge öffnen</h3>
+      <p>Klicke auf ein Bild, eine Sprachnachricht oder eine Datei. Sie öffnet sich in dem Programm, das auf deinem Mac dafür eingestellt ist. „Nicht im Backup“ bedeutet, dass die Datei im eingelesenen Backup fehlte.</p>
+      <h3>Suchen</h3>
+      <p>Gib oben links mindestens zwei Zeichen ein. Ein Klick auf einen Treffer öffnet den Chat an dieser Stelle. Mit dem Kreuz im Suchfeld kommst du zurück zur Chatliste.</p>
+      <figure>
+        <img src="images/suche.png" width="1120" height="780" alt="Suche nach dem Wort Hütte mit zwei Treffern in der linken Spalte">
+        <figcaption>Die Suche nach „Hütte“ findet Nachrichten in zwei Chats.</figcaption>
+      </figure>
+      <h3>Auf einen Zeitraum eingrenzen</h3>
+      <ol class="steps">
+        <li>Stelle zuerst <strong>Von</strong> ein. „Bis“ springt dabei auf denselben Tag.</li>
+        <li>Stelle bei Bedarf <strong>Bis</strong> auf einen späteren Tag.</li>
+        <li>Klicke auf <strong>Anwenden</strong>. Mit <strong>Zurücksetzen</strong> siehst du wieder alles.</li>
+      </ol>
+      <figure>
+        <img src="images/zeitraum.png" width="1120" height="780" alt="Gruppenchat mit aktivem Zeitraumfilter für einen Tag">
+        <figcaption>Der Filter ist aktiv und zeigt nur Nachrichten vom 11. Dezember.</figcaption>
+      </figure>
+    </section>
+
+    <section class="card" id="ordnen">
+      <h2>5. Chats ordnen</h2>
+      <p>Beide Funktionen ändern nur die Anzeige in deinem Archiv. Sie bleiben bei weiteren Importen erhalten.</p>
+      <h3>Einen Chat umbenennen</h3>
+      <ol class="steps">
+        <li>Klicke in der Liste mit der rechten Maustaste auf den Chat und wähle <strong>Anzeigenamen ändern</strong>.</li>
+        <li>Gib den neuen Namen ein und klicke auf <strong>Sichern</strong>.</li>
+      </ol>
+      <figure>
+        <img src="images/kontextmenue.png" width="1120" height="780" alt="Chatliste mit geöffnetem Kontextmenü Anzeigenamen ändern">
+        <figcaption>Rechtsklick auf den Chat.</figcaption>
+      </figure>
+      <figure>
+        <img src="images/umbenennen.png" width="1120" height="780" alt="Dialog Anzeigenamen ändern mit Textfeld">
+        <figcaption>Neuen Namen eingeben.</figcaption>
+      </figure>
+      <p>Den alten Namen holst du im selben Menü mit <strong>Originalnamen wiederherstellen</strong> zurück.</p>
+      <h3>Zwei Chats zusammenführen</h3>
+      <p>Das ist praktisch, wenn jemand die Nummer gewechselt hat und dadurch zwei Chats entstanden sind.</p>
+      <ol class="steps">
+        <li>Öffne einen der beiden Chats.</li>
+        <li>Klicke oben auf <strong>⋯</strong> und dann auf <strong>Chats zusammenführen</strong>.</li>
+        <li>Wähle den zweiten Chat und den Namen, der angezeigt werden soll.</li>
+        <li>Klicke auf <strong>Zusammenführen</strong>.</li>
+      </ol>
+      <figure>
+        <img src="images/zusammenfuehren.png" width="1120" height="780" alt="Fenster Chats zusammenführen mit Chatliste und Auswahl des Anzeigenamens">
+        <figcaption>Hier wird die alte Nummer mit dem Chat „Lena Hoffmann“ verbunden.</figcaption>
+      </figure>
+      <p>Rückgängig machst du das im selben Menü mit <strong>Zusammenführung aufheben</strong>.</p>
     </section>
 
     <section class="card" id="archivieren">
-      <h2>4. Das lokale Archiv als ZIP sichern</h2>
+      <h2>6. Das lokale Archiv als ZIP sichern</h2>
       <p>Der Import speichert Chats auf diesem Mac. <strong>Archiv sichern</strong> erstellt zusätzlich eine eigenständige ZIP-Datei, die du an einem anderen sicheren Ort ablegen kannst.</p>
       <ol class="steps">
         <li>Öffne <strong>Einstellungen → Archiv sichern</strong>.</li>
@@ -184,6 +274,14 @@
         <li>Lege ein Passwort mit mindestens acht Zeichen fest und gib es zur Bestätigung erneut ein.</li>
         <li>Warte, bis der Fortschritt 100&nbsp;% erreicht und die Erfolgsmeldung erscheint.</li>
       </ol>
+      <figure class="dialog">
+        <img src="images/sichern.png" width="430" height="195" alt="Speichern-Dialog mit Dateiname und Ort">
+        <figcaption>Schritt 2: Name und Ablageort wählen.</figcaption>
+      </figure>
+      <figure class="dialog">
+        <img src="images/passwort.png" width="392" height="296" alt="Dialog Sicherungs-Passwort festlegen mit zwei Passwortfeldern">
+        <figcaption>Schritt 3: Passwort zweimal eingeben.</figcaption>
+      </figure>
       <div class="callout">
         <p><strong>Verschlüsselung:</strong> Die ZIP-Datei wird mit AES-256 verschlüsselt. Das ZIP-Passwort wird von der App nicht gespeichert. Bewahre es getrennt von der Datei sicher auf; ohne dieses Passwort ist eine Wiederherstellung nicht möglich.</p>
       </div>
@@ -191,7 +289,7 @@
     </section>
 
     <section class="card" id="wiederherstellen">
-      <h2>5. Eine Archiv-Sicherung wiederherstellen</h2>
+      <h2>7. Eine Archiv-Sicherung wiederherstellen</h2>
       <ol class="steps">
         <li>Öffne <strong>Einstellungen → Wiederherstellen</strong>.</li>
         <li>Wähle die zuvor mit WhatsApp-Archiv erstellte passwortgeschützte ZIP-Datei.</li>
@@ -205,27 +303,54 @@
       <p>Die App prüft vor dem Austausch das Passwort, die Dateiliste, Prüfsummen und die Datenbank. Verwende diese Funktion für eine WhatsApp-Archiv-ZIP, nicht für den Geräteordner eines Finder-Backups.</p>
     </section>
 
-    <section class="card" id="installation">
-      <h2>App installieren und aktualisieren</h2>
-      <p>Die installierte App liegt unter <code>~/Applications/WhatsApp-Archiv.app</code>. Die Import- und Sicherungsskripte sowie die Python-Umgebung liegen unter <code>~/Library/Application Support/WhatsAppArchive/</code>.</p>
-      <p>Beim Start sucht die App nach einer neuen Version. Du entscheidest, ob du sie installierst, auf später verschiebst oder überspringst. Dein Archiv bleibt dabei unverändert. Manuell suchst du über <strong>WhatsApp-Archiv → Nach Updates suchen …</strong>; unter <strong>Einstellungen → Updates</strong> schaltest du die Suche beim Start ab.</p>
-      <p>Zum Entwickeln und Installieren aus dem Projektordner dienen <code>scripts/build_app.sh</code> und <code>scripts/install_app.sh</code>. Beende WhatsApp-Archiv vor dem Aktualisieren. Das normale Benutzen der App erfordert weder Xcode noch eine Entwicklungsumgebung.</p>
+    <section class="card" id="updates">
+      <h2>8. Updates installieren</h2>
+      <p>Beim Start fragt die App bei GitHub nach, ob es eine neue Version gibt. Installiert wird nur, wenn du zustimmst.</p>
+      <figure class="dialog">
+        <img src="images/update.png" width="297" height="384" alt="Dialog Version 1.1.1 ist verfügbar mit drei Schaltflächen">
+        <figcaption>Du entscheidest, was mit der neuen Version passiert.</figcaption>
+      </figure>
+      <ul>
+        <li><strong>Installieren und neu starten:</strong> Die App lädt und prüft das Update, beendet sich und öffnet sich in der neuen Version.</li>
+        <li><strong>Später:</strong> Die App fragt beim nächsten Start wieder.</li>
+        <li><strong>Diese Version überspringen:</strong> Die App meldet sich erst bei der nächsten Version.</li>
+      </ul>
+      <p>Selbst suchen kannst du jederzeit über <strong>WhatsApp-Archiv → Nach Updates suchen …</strong> in der Menüleiste. Dein Archiv bleibt beim Update unverändert. Nach einem Update kann macOS erneut nach Zugriffsrechten fragen.</p>
     </section>
 
-    <section class="card" id="dateien">
-      <h2>Wo speichert die App ihre Daten?</h2>
+    <section class="card" id="einstellungen">
+      <h2>9. Weitere Einstellungen</h2>
+      <figure>
+        <img src="images/konten.png" width="1120" height="780" alt="Einstellungen mit Speicherort und WhatsApp-Konten">
+        <figcaption>Speicherort und Konten stehen weiter unten in den Einstellungen.</figcaption>
+      </figure>
+      <h3>Sprache und Updates</h3>
+      <p>Die App gibt es auf Deutsch und Englisch. Die automatische Updatesuche ist normalerweise eingeschaltet und lässt sich unter „Updates“ abschalten.</p>
+      <h3>WhatsApp-Konten</h3>
+      <p>Lege fest, welches Konto beim Start erscheint, und gib den Konten eigene Namen. Klicke danach auf <strong>Einstellungen speichern</strong>.</p>
+      <h3>Archivspeicherort ändern</h3>
+      <p>Klicke auf <strong>Archivordner ändern …</strong> und wähle einen lokalen Ordner außerhalb von iCloud Drive. Vorhandene Archivdaten werden dorthin verschoben. Den Ablageort der ZIP-Sicherungen bestimmst du davon unabhängig bei jeder Sicherung.</p>
+      <h3>Wo liegen meine Daten?</h3>
+      <p>Den aktuellen Ordner siehst du unter „Lokaler Speicherort“. Bei neuen Installationen ist es:</p>
+      <code class="path">~/Library/Application Support/WhatsAppArchive/ArchiveData/</code>
+      <p>Lag dein Archiv schon früher unter <code>~/Documents/WhatsAppArchive/</code>, bleibt es dort. Im Ordner findest du:</p>
       <ul>
-        <li><strong>Archivdatenbank:</strong> <code>~/Documents/WhatsAppArchive/Archive/whatsapp-archive.sqlite</code></li>
-        <li><strong>Medien:</strong> <code>~/Documents/WhatsAppArchive/Media/</code></li>
-        <li><strong>Temporär extrahierte Datenbanken:</strong> <code>~/Documents/WhatsAppArchive/Imports/</code></li>
-        <li><strong>Kontonamen und Standardkonto:</strong> <code>~/Documents/WhatsAppArchive/Archive/account-names.json</code></li>
+        <li><code>Archive/</code>: Chatdatenbank, Kontonamen, eigene Chatnamen und Zusammenführungen</li>
+        <li><code>Media/</code>: Bilder, Sprachnachrichten und andere Anhänge</li>
+        <li><code>Imports/</code>: beim Einlesen entpackte Dateien</li>
       </ul>
-      <h3>Wenn etwas nicht funktioniert</h3>
+    </section>
+
+    <section class="card" id="hilfe">
+      <h2>Wenn etwas nicht funktioniert</h2>
       <ul>
         <li><strong>Backup wird nicht erkannt:</strong> Wähle den inneren Geräteordner mit <code>Manifest.db</code> und <code>Manifest.plist</code>, nicht den übergeordneten Ordner <code>Backup</code>.</li>
         <li><strong>Passwortfehler beim Import:</strong> Verwende das Verschlüsselungspasswort des Finder-Backups. Es ist nicht dein iPhone-Code und nicht das Passwort der ZIP-Sicherung.</li>
         <li><strong>ZIP lässt sich nicht wiederherstellen:</strong> Verwende das Passwort, das beim Erstellen dieser Archiv-Sicherung zweimal eingegeben wurde.</li>
         <li><strong>Der Vorgang wirkt langsam:</strong> Große Backups mit vielen Medien benötigen Zeit. Warte auf die Abschlussmeldung und beende die App während des Vorgangs nicht.</li>
+        <li><strong>macOS verweigert den Zugriff auf das Backup:</strong> Erlaube WhatsApp-Archiv unter <strong>Systemeinstellungen → Datenschutz &amp; Sicherheit → Festplattenvollzugriff</strong> den Zugriff und starte die App neu.</li>
+        <li><strong>„Python-Umgebung oder Importskripte fehlen“:</strong> Führe die <a href="#installation">Installation</a> noch einmal aus.</li>
+        <li><strong>Ein Update ist fehlgeschlagen:</strong> Die bisherige Version bleibt erhalten. Einzelheiten stehen in <code>~/Library/Application Support/WhatsAppArchive/update.log</code>.</li>
       </ul>
     </section>
 
