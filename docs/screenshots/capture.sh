@@ -5,16 +5,21 @@ set -euo pipefail
 PROJECT_DIR=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 WORK_DIR=$(mktemp -d)
 OUTPUT_DIR=${1:-"$WORK_DIR/output"}
+DEMO_DIR=/Users/Shared/WhatsApp-Archiv
+if [ -e "$DEMO_DIR" ]; then
+    echo "$DEMO_DIR already exists; move it away first." >&2
+    exit 1
+fi
 mkdir -p "$OUTPUT_DIR"
 
 "$PROJECT_DIR/scripts/build_app.sh"
 swiftc -o "$WORK_DIR/capture" "$PROJECT_DIR/docs/screenshots/capture.swift"
-python3 "$PROJECT_DIR/docs/screenshots/demo_archive.py" "$WORK_DIR/demo"
+python3 "$PROJECT_DIR/docs/screenshots/demo_archive.py" "$DEMO_DIR"
 
 # The updater only runs outside .build. A lower version makes it offer the current release.
 APP="$WORK_DIR/WhatsApp-Archiv.app"
 start() {
-    "$APP/Contents/MacOS/whatsapp-archive" -archiveStoragePath "$WORK_DIR/demo" -preferredLanguage de \
+    "$APP/Contents/MacOS/whatsapp-archive" -archiveStoragePath "$DEMO_DIR" -preferredLanguage de \
         -AppleLanguages '(de)' -AppleLocale de_DE -ApplePersistenceIgnoreState YES "$@" &
     APP_PID=$!
 }
@@ -31,4 +36,5 @@ codesign --force --sign - "$APP"
 start
 "$WORK_DIR/capture" "$APP_PID" "$OUTPUT_DIR" update || STATUS=1
 kill "$APP_PID" || true
+rm -rf "$DEMO_DIR"
 exit $STATUS

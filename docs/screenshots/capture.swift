@@ -7,7 +7,7 @@ let pid = pid_t(CommandLine.arguments[1])!
 let output = CommandLine.arguments[2]
 let app = AXUIElementCreateApplication(pid)
 var failures = 0
-let mainFrame = CGRect(x: 40, y: 40, width: 1120, height: 700)
+let mainFrame = CGRect(x: 40, y: 40, width: 1120, height: 780)
 var main = app
 
 func log(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
@@ -163,11 +163,20 @@ click(find("Anwenden", role: "AXButton"))
 shot("zeitraum", main)
 click(find("Zurücksetzen", role: "AXButton"))
 
-click(find("Lena Hoffmann"), right: true)
+sleep(2)
+/// Accessibility frames can be stale right after the list changed, so check that the menu opened.
+func openContextMenu() {
+    for _ in 0..<5 {
+        click(find("Lena Hoffmann"), right: true)
+        if search(app, { role($0) == "AXMenuItem" && labels($0).contains("Anzeigenamen ändern") }) != nil { return }
+        key(escape)
+        sleep(1)
+    }
+}
+openContextMenu()
 shot("kontextmenue", main)
-key(escape)
-click(find("Lena Hoffmann"), right: true)
 click(find("Anzeigenamen ändern", role: "AXMenuItem"))
+sleep(1)
 shot("umbenennen", main)
 key(escape)
 
@@ -179,6 +188,8 @@ shot("zusammenfuehren", main)
 click(find("Abbrechen", role: "AXButton", in: sheet))
 
 click(find("Einstellungen", role: "AXButton"))
+_ = find("Backup einlesen", in: sheet)
+sleep(2)
 shot("einstellungen", main)
 scroll(sheet(), -10)
 shot("konten", main)
