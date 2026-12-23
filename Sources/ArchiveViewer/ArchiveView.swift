@@ -492,110 +492,11 @@ private struct ConversationView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: 34)).foregroundStyle(.green)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(chat.title).font(.title3.weight(.semibold))
-                    HStack(spacing: 7) {
-                        Text(ArchiveText.format("%@ Nachrichten", chat.messageCount.formatted()))
-                            .font(.caption).foregroundStyle(.secondary)
-                        if chat.sourceChatIDs.count > 1 {
-                            Text(ArchiveText.format("· %@ Chats zusammengeführt", String(chat.sourceChatIDs.count)))
-                                .font(.caption).foregroundStyle(.green)
-                        }
-                    }
-                }
-                Spacer()
-                Text("Nur lokale Archivansicht")
-                    .font(.caption).foregroundStyle(.secondary)
-                Menu {
-                    Button("Chats zusammenführen", systemImage: "arrow.triangle.merge") {
-                        model.showMergeSheet = true
-                    }
-                    if chat.sourceChatIDs.count > 1 {
-                        Button("Zusammenführung aufheben", systemImage: "arrow.uturn.backward", role: .destructive) {
-                            model.unmergeChat(chat)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.title3)
-                        .contentShape(Rectangle())
-                }
-                .menuStyle(.borderlessButton)
-                .help("Chat-Aktionen")
-            }
-            .padding(.horizontal, 20).padding(.vertical, 14)
+            header
             Divider()
-
-            HStack(spacing: 12) {
-                Text("Zeitraum")
-                    .font(.caption.weight(.medium))
-                DatePicker("Von", selection: $model.dateFilterStart, displayedComponents: .date)
-                    .datePickerStyle(.field)
-                    .fixedSize()
-                DatePicker("Bis", selection: $model.dateFilterEnd, displayedComponents: .date)
-                    .datePickerStyle(.field)
-                    .fixedSize()
-                Button("Anwenden", action: model.applyDateFilter)
-                    .disabled(model.dateFilterStart > model.dateFilterEnd)
-                if model.isDateFilterActive {
-                    Button("Zurücksetzen", action: model.clearDateFilter)
-                    Text("Filter aktiv")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.green)
-                } else {
-                    Text("Noch nicht angewendet")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-            .controlSize(.small)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
+            dateFilterBar
             Divider()
-
-            if model.isLoading && model.messages.isEmpty {
-                ProgressView("Nachrichten werden geladen …").frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.isDateFilterActive && model.messages.isEmpty {
-                ContentUnavailableView("Keine Nachrichten in diesem Zeitraum", systemImage: "calendar.badge.exclamationmark", description: Text("Passe das Start- oder Enddatum an oder setze den Filter zurück."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 9) {
-                            Button("Ältere Nachrichten laden") { model.loadOlderMessages() }
-                                .buttonStyle(.bordered).padding(.vertical, 8)
-                            ForEach(model.messages.filter { !$0.isProtobufOnlyContainer }) { message in
-                                MessageBubble(message: message, chatTitle: chat.title,
-                                              isGroupChat: chat.sessionType == 1 || chat.sessionType == 5,
-                                              highlighted: message.id == model.highlightedMessageID,
-                                              onOpenAttachment: { NSWorkspace.shared.open($0) })
-                                    .id(message.id)
-                            }
-                        }
-                        .padding(.horizontal, 24).padding(.vertical, 18)
-                    }
-                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.75))
-                    .onChange(of: model.messages.count) { _, _ in
-                        if let highlighted = model.highlightedMessageID,
-                           model.messages.contains(where: { $0.id == highlighted }) {
-                            proxy.scrollTo(highlighted, anchor: .center)
-                        } else if let last = model.messages.last {
-                            proxy.scrollTo(last.id, anchor: .bottom)
-                        }
-                    }
-                    .onAppear {
-                        if let highlighted = model.highlightedMessageID {
-                            proxy.scrollTo(highlighted, anchor: .center)
-                        } else if let last = model.messages.last {
-                            proxy.scrollTo(last.id, anchor: .bottom)
-                        }
-                    }
-                }
-            }
+            messageArea
         }
         .background(Color(nsColor: .underPageBackgroundColor))
         .onChange(of: chat.id) { _, _ in
@@ -603,6 +504,116 @@ private struct ConversationView: View {
         }
         .onChange(of: model.dateFilterStart) { _, newStartDate in
             model.dateFilterEnd = newStartDate
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "person.crop.circle.fill")
+                .font(.system(size: 34)).foregroundStyle(.green)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(chat.title).font(.title3.weight(.semibold))
+                HStack(spacing: 7) {
+                    Text(ArchiveText.format("%@ Nachrichten", chat.messageCount.formatted()))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if chat.sourceChatIDs.count > 1 {
+                        Text(ArchiveText.format("· %@ Chats zusammengeführt", String(chat.sourceChatIDs.count)))
+                            .font(.caption).foregroundStyle(.green)
+                    }
+                }
+            }
+            Spacer()
+            Text("Nur lokale Archivansicht")
+                .font(.caption).foregroundStyle(.secondary)
+            Menu {
+                Button("Chats zusammenführen", systemImage: "arrow.triangle.merge") {
+                    model.showMergeSheet = true
+                }
+                if chat.sourceChatIDs.count > 1 {
+                    Button("Zusammenführung aufheben", systemImage: "arrow.uturn.backward", role: .destructive) {
+                        model.unmergeChat(chat)
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.title3)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .help("Chat-Aktionen")
+        }
+        .padding(.horizontal, 20).padding(.vertical, 14)
+    }
+
+    private var dateFilterBar: some View {
+        HStack(spacing: 12) {
+            Text("Zeitraum")
+                .font(.caption.weight(.medium))
+            DatePicker("Von", selection: $model.dateFilterStart, displayedComponents: .date)
+                .datePickerStyle(.field)
+                .fixedSize()
+            DatePicker("Bis", selection: $model.dateFilterEnd, displayedComponents: .date)
+                .datePickerStyle(.field)
+                .fixedSize()
+            Button("Anwenden", action: model.applyDateFilter)
+                .disabled(model.dateFilterStart > model.dateFilterEnd)
+            if model.isDateFilterActive {
+                Button("Zurücksetzen", action: model.clearDateFilter)
+                Text("Filter aktiv")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.green)
+            } else {
+                Text("Noch nicht angewendet")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var messageArea: some View {
+        if model.isLoading && model.messages.isEmpty {
+            ProgressView("Nachrichten werden geladen …").frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.isDateFilterActive && model.messages.isEmpty {
+            ContentUnavailableView("Keine Nachrichten in diesem Zeitraum", systemImage: "calendar.badge.exclamationmark", description: Text("Passe das Start- oder Enddatum an oder setze den Filter zurück."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 9) {
+                        Button("Ältere Nachrichten laden") { model.loadOlderMessages() }
+                            .buttonStyle(.bordered).padding(.vertical, 8)
+                        ForEach(model.messages.filter { !$0.isProtobufOnlyContainer }) { message in
+                            MessageBubble(message: message, chatTitle: chat.title,
+                                          isGroupChat: chat.sessionType == 1 || chat.sessionType == 5,
+                                          highlighted: message.id == model.highlightedMessageID,
+                                          onOpenAttachment: { NSWorkspace.shared.open($0) })
+                                .id(message.id)
+                        }
+                    }
+                    .padding(.horizontal, 24).padding(.vertical, 18)
+                }
+                .background(Color(nsColor: .windowBackgroundColor).opacity(0.75))
+                .onChange(of: model.messages.count) { _, _ in
+                    if let highlighted = model.highlightedMessageID,
+                       model.messages.contains(where: { $0.id == highlighted }) {
+                        proxy.scrollTo(highlighted, anchor: .center)
+                    } else if let last = model.messages.last {
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
+                }
+                .onAppear {
+                    if let highlighted = model.highlightedMessageID {
+                        proxy.scrollTo(highlighted, anchor: .center)
+                    } else if let last = model.messages.last {
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
+                }
+            }
         }
     }
 }
