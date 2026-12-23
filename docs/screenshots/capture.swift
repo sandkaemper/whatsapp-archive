@@ -7,6 +7,8 @@ let pid = pid_t(CommandLine.arguments[1])!
 let output = CommandLine.arguments[2]
 let app = AXUIElementCreateApplication(pid)
 var failures = 0
+let mainFrame = CGRect(x: 40, y: 40, width: 1120, height: 700)
+var main = app
 
 func log(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
 
@@ -115,7 +117,8 @@ func scroll(_ root: AXUIElement?, _ lines: Int32) {
 /// Photographs what is visible in the area of `element`, so that menus and sheets are included.
 func shot(_ name: String, _ element: AXUIElement?) {
     guard let element else { failures += 1; return log("NO ELEMENT FOR \(name)") }
-    let box = frame(element).integral
+    // The main window keeps its place; its reported frame can be stale while a menu is open.
+    let box = CFEqual(element, main) ? mainFrame : frame(element).integral
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
     process.arguments = ["-x", "-R", "\(Int(box.minX)),\(Int(box.minY)),\(Int(box.width)),\(Int(box.height))", "\(output)/\(name).png"]
@@ -142,8 +145,9 @@ if CommandLine.arguments[3] == "update" {
     exit(failures == 0 ? 0 : 1)
 }
 
-guard let main = waitForMainWindow() else { dump(app); exit(1) }
-var origin = CGPoint(x: 40, y: 40), size = CGSize(width: 1120, height: 700)
+guard let mainWindow = waitForMainWindow() else { dump(app); exit(1) }
+main = mainWindow
+var origin = mainFrame.origin, size = mainFrame.size
 AXUIElementSetAttributeValue(main, "AXPosition" as CFString, AXValueCreate(.cgPoint, &origin)!)
 AXUIElementSetAttributeValue(main, "AXSize" as CFString, AXValueCreate(.cgSize, &size)!)
 sleep(2)
@@ -181,7 +185,9 @@ shot("konten", main)
 scroll(sheet(), 10)
 click(find("Archiv sichern", role: "AXButton", in: sheet))
 sleep(2)
-key(36)
+let savePanel = windows().first { labels($0).contains("Archiv sichern") }
+shot("sichern", savePanel)
+click(find("Sichern", role: "AXButton", in: { savePanel }))
 sleep(1)
 let password = find("Sicherungs-Passwort festlegen")
 shot("passwort", windows().first { search($0) { labels($0).contains("Sicherungs-Passwort festlegen") } != nil })
