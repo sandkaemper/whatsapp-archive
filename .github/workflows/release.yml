@@ -51,6 +51,6 @@ jobs:
         run: |
           previous=$(git describe --tags --abbrev=0 2>/dev/null || true)
           if [ -n "$previous" ]; then range="$previous..HEAD"; else range="-1"; fi
-          git log "$range" --no-merges --invert-grep --grep='^chore(release)' --format='- %s' > "$RUNNER_TEMP/notes.md"
+          git log "$range" --no-merges --invert-grep -E --grep='^(build|chore|ci|docs|refactor|test)(\(.+\))?: ' --format='- %s' > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" .build/update/WhatsApp-Archiv-*.zip \
             --target "$GITHUB_SHA" --title "WhatsApp-Archiv ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"

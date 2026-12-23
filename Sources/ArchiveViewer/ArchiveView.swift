@@ -283,7 +283,7 @@ struct ArchiveView: View {
 
                 Section(ArchiveText.localized("Backup und Archiv")) {
                     Button(action: { closeSettingsThen(chooseBackupFolder) }) {
-                        Label(model.isImportingBackup ? model.backupImportStatus : ArchiveText.localized("Backup einlesen"), systemImage: "iphone.and.arrow.down")
+                        Label(model.isImportingBackup ? model.backupImportStatus : ArchiveText.localized("Backup einlesen"), systemImage: "square.and.arrow.down")
                     }
                     .disabled(model.isImportingBackup)
                     .help("Ein neues iOS-Backup ins lokale Archiv übernehmen")
@@ -540,6 +540,8 @@ private struct ConversationView: View {
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
             .help("Chat-Aktionen")
         }
         .padding(.horizontal, 20).padding(.vertical, 14)
