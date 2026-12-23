@@ -1,0 +1,28 @@
+name: Screenshots
+
+# Takes the manual's screenshots with invented chats and stores them as an artifact.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['docs/screenshots/*.swift', 'docs/screenshots/*.sh', 'docs/screenshots/*.py', '.github/workflows/screenshots.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python3 -m pip install pillow
+      - run: ./docs/screenshots/capture.sh "$RUNNER_TEMP/screenshots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
